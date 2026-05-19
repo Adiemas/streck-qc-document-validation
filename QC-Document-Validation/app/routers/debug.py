@@ -19,6 +19,7 @@ from app.dependencies import (
     get_run_repo,
     get_validation_engine,
 )
+from app.models.extraction import CrossDocumentExtraction
 
 router = APIRouter(prefix="/debug", tags=["debug"])
 
@@ -120,20 +121,32 @@ async def trace_job(
 async def replay_job(
     job_id: UUID,
     job_repo=Depends(get_job_repo),
+    run_repo=Depends(get_run_repo),
     validator=Depends(get_validation_engine),
 ):
-    """Re-run validation with current rules against the stored raw_response.
+    """Re-run validation against the stored extraction with current rules.
 
-    V1 stub — full implementation lands when ExtractionRunRepo.get_for_job
-    lands. The endpoint shape and rule-loader integration are in place so
-    callers can build against it now.
+    The engine reads from a hot-reloadable RuleLoader, so replaying the
+    same stored extraction after a YAML edit may yield a different
+    report than the original — that's the whole point (docs/07 §9.2).
+    Returns the freshly computed ``ValidationReport`` alongside job_id +
+    run_id for traceability.
     """
     job = await job_repo.get(job_id)
     if not job:
         raise HTTPException(404, "Job not found")
+
+    run = await run_repo.get_for_job(job_id)
+    if run is None:
+        raise HTTPException(
+            404, "No extraction run for this job — nothing to replay"
+        )
+
+    extraction = CrossDocumentExtraction.model_validate(run.parsed_response)
+    report = validator.validate(extraction, str(job_id))
+
     return {
         "job_id": str(job_id),
-        "replayed_with_engine_id": id(validator),
-        "report": None,  # populates when ExtractionRunRepo lookup lands
-        "note": "stub — full replay lands when ExtractionRunRepo.get_for_job is implemented",
+        "run_id": str(getattr(run, "run_id", None) or ""),
+        "report": report.model_dump(mode="json"),
     }

@@ -534,6 +534,80 @@ def test_debug_trace_returns_full_shape_when_populated(client: TestClient):
     assert body["audit_log"][0]["payload"] == {"detail": "job_created"}
 
 
+def test_debug_replay_404_for_unknown_job(client: TestClient):
+    r = client.post(f"/debug/jobs/{uuid4()}/replay")
+    assert r.status_code == 404
+
+
+def test_debug_replay_404_when_job_has_no_run(client: TestClient):
+    """Job exists but never produced an ExtractionRun — 404 with a clear body."""
+    upload = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4", "application/pdf"),
+        },
+    )
+    job_id = upload.json()["job_id"]
+    r = client.post(f"/debug/jobs/{job_id}/replay")
+    assert r.status_code == 404
+    assert "replay" in r.json()["detail"].lower()
+
+
+def test_debug_replay_returns_freshly_validated_report(client: TestClient):
+    """End-to-end: stored parsed_response is rebuilt + revalidated.
+
+    Uses a clean-match extraction so the report should be all-PASS.
+    Asserts the response includes the job_id, the run_id from the
+    stored run, and a non-empty ``field_results`` list (the engine
+    evaluates one rule per entry in validation_rules.yaml).
+    """
+    import asyncio
+
+    from tests.unit.builders import build_extraction
+
+    upload = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4", "application/pdf"),
+        },
+    )
+    job_id_str = upload.json()["job_id"]
+    job_id = UUID(job_id_str)
+
+    extraction = build_extraction()
+    parsed = extraction.model_dump(mode="json")
+    run_id = asyncio.run(
+        client.fakes["run_repo"].insert(
+            job_id=job_id,
+            model="claude-opus-4-5",
+            input_tokens=10_000,
+            output_tokens=2_500,
+            cache_read_tokens=8_000,
+            cache_write_tokens=2_000,
+            latency_ms=5_400,
+            raw_response=parsed,
+            parsed_response=parsed,
+        )
+    )
+
+    r = client.post(f"/debug/jobs/{job_id_str}/replay")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["job_id"] == job_id_str
+    assert body["run_id"] == str(run_id)
+
+    report = body["report"]
+    assert report["job_id"] == job_id_str
+    assert isinstance(report["field_results"], list)
+    assert len(report["field_results"]) > 0
+    # Clean-match extraction → no FAILs.
+    assert report["overall_status"] == "PASS"
+    assert report["fields_failed"] == 0
+    assert report["fields_checked"] == len(report["field_results"])
+
+
 # ============================================================
 # GET /api/verifications/{id}/report.pdf  (P3.C.3)
 # ============================================================
