@@ -64,7 +64,6 @@ async def _wire(extraction):
     field_result_repo = FakeFieldResultRepo()
     discrepancy_repo = FakeDiscrepancyRepo()
     audit_repo = FakeAuditRepo()
-    audit = AuditService(audit_repo)
     notifications = FakeNotificationService()
 
     return (

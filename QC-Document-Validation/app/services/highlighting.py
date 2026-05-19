@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Union
 
 import pymupdf
 
@@ -27,7 +26,7 @@ from app.models.extraction import (
 _YELLOW_RGB = (1.0, 1.0, 0.0)
 
 
-ExtractionSide = Union[ProductionOrderExtraction, COCExtraction]
+ExtractionSide = ProductionOrderExtraction | COCExtraction
 
 
 def highlight_pdf_from_extraction(

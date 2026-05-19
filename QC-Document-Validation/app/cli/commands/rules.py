@@ -23,7 +23,7 @@ def check(path: str) -> None:
         loader = RuleLoader(path, watch=False)
     except (RuleValidationError, OSError) as exc:
         console.print(f"[red][FAIL][/red] {path}: {exc}")
-        raise click.exceptions.Exit(code=1)
+        raise click.exceptions.Exit(code=1) from None
     n = len(loader.rules)
     console.print(f"[green][OK][/green] {path}: {n} rules valid")
 

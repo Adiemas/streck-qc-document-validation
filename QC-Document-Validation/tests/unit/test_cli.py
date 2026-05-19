@@ -150,8 +150,10 @@ def test_extract_from_json_runs_without_api(runner: CliRunner, tmp_path: Path):
 
 
 def test_compare_prompts_stub_is_invocable(runner: CliRunner, tmp_path: Path):
-    a = tmp_path / "a.md"; b = tmp_path / "b.md"
-    a.write_text("A"); b.write_text("B")
+    a = tmp_path / "a.md"
+    b = tmp_path / "b.md"
+    a.write_text("A")
+    b.write_text("B")
     r = runner.invoke(cli, ["compare-prompts", str(a), str(b)])
     assert r.exit_code == 0
     assert "stub" in r.output.lower()
