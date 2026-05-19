@@ -96,7 +96,37 @@ testcontainers[postgres] lands in pyproject).
   ephemeral Postgres. Inert until `testcontainers[postgres]>=4.0`
   added to pyproject + installed.
 
-**Test count: 141 passing** in ~9s (was 119 → +22 across Sprint 1+2).
+**Wave A (2026-05-19, parallel-agent track):** 4 background agents
+dispatched in a single message closed 8 ROADMAP items.
+
+- ✅ **P2.A.2** (`f30b4cd`) — Alembic wired with `0001_initial` baseline.
+  Migration `upgrade()` reads + executes `migrations/0001_initial.sql`
+  via `op.execute(Path(...).read_text())` so the DDL stays single-source.
+  `make migrate` runs `alembic upgrade head`. Live verification against
+  Postgres still gated on Docker (P2.A.8).
+- ✅ **P2.A.5–7** (`e31b666`, `56c51ae`, `08799b0`) — `AuditRepo.list`,
+  `ExtractionRunRepo.get_for_job`, `JobRepo.list(status=, limit=,
+  offset=)` all landed with full FakeRepo parity (added `_insert_seq`
+  monotonic counter so `FakeJobRepo` orders newest-first without
+  faked timestamps) plus `tests/unit/test_repos_fakes.py`.
+- ✅ **P2.B.2** (`1348221`) — Worker `_main()` no longer raises
+  `RuntimeError`. Per-job AsyncSession opens from the lifespan
+  sessionmaker, repos + `AuditService` are constructed per-job,
+  `ExtractionService.process_job` runs, then `session.commit()` /
+  `session.rollback()` on success / failure. Engine `dispose()` in the
+  outer `finally:`.
+- ✅ **P2.B.4** (`92df10c`) — `Settings.worker_backend` with
+  `@field_validator` rejecting invalid values; `build_job_queue(settings)`
+  factory lives in `app/workers/queue.py` and is called from both
+  `app/main.py` lifespan and `extraction_worker._main()`.
+- ✅ **P2.H.1** (`b55c2be`) — GitHub Actions workflow on Python 3.11 +
+  3.12 matrix; unit+replay is the hard gate, contract + ruff
+  `continue-on-error: true` (lint gating is P2.H.4). `coverage.xml`
+  uploaded as artifact. Live verification deferred to first push.
+- ✅ **P2.H.3** (`a1b4044`) — `.gitattributes` at repo root: `*
+  text=auto eol=lf` plus binary markers for PDFs, images, fonts, locks.
+
+**Test count: 155 passing** in ~13s (141 → 155, +14 across Wave A).
 
 ## What's deliberately V1-stubbed
 

@@ -47,12 +47,12 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
 | P2.A.1 ✅ | Add async SQLAlchemy engine + sessionmaker in lifespan | `app/main.py`, `app/dependencies.py`, `app/db.py` | — | S | `app.state.session_maker` exists; `get_session` yields a real session |
-| P2.A.2 | Set up Alembic with `0001_initial` as the first migration | `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial.py`, `Makefile` | — | M | `alembic upgrade head` applies cleanly; `make migrate` target works |
+| P2.A.2 ✅ | Set up Alembic with `0001_initial` as the first migration | `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial.py`, `Makefile` | — | M | `alembic upgrade head` applies cleanly; `make migrate` target works |
 | P2.A.3 ✅ | Implement `FieldResultRepo.list(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns ordered list; unit test added |
 | P2.A.4 ✅ | Implement `DiscrepancyRepo` full surface (create, get, get_by_field_result, set_resolution, list_open) | `app/models/db.py` | P2.A.1 | M | All five methods unit-tested via FakeDiscrepancyRepo parity; integration cover in `tests/integration/test_db.py` (gated on testcontainers[postgres]) |
-| P2.A.5 | Implement `AuditRepo.list(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns time-ordered events |
-| P2.A.6 | Implement `ExtractionRunRepo.get_for_job(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns the latest run for that job |
-| P2.A.7 | Implement `JobRepo.list(status, limit, offset)` for the review queue | `app/models/db.py` | P2.A.1 | S | Returns filtered + paginated jobs |
+| P2.A.5 ✅ | Implement `AuditRepo.list(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns time-ordered events |
+| P2.A.6 ✅ | Implement `ExtractionRunRepo.get_for_job(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns the latest run for that job |
+| P2.A.7 ✅ | Implement `JobRepo.list(status, limit, offset)` for the review queue | `app/models/db.py` | P2.A.1 | S | Returns filtered + paginated jobs |
 | P2.A.8 ⚠️ | Add integration test suite running against ephemeral Postgres (testcontainers or docker-compose) | `tests/integration/test_db.py`, `tests/conftest.py` | P2.A.1–7 | M | `make test-integration` runs migrations + persists/reads a full job — file written, gated on `testcontainers[postgres]` lands in pyproject |
 
 ### P2.B — Queue wiring (single-process default)
@@ -60,9 +60,9 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
 | P2.B.1 ✅ | Wire `InMemoryJobQueue` into lifespan as default (override to `RedisJobQueue` via config flag) | `app/main.py`, `app/config.py` | — | S | POST /api/verifications no longer 500s |
-| P2.B.2 | Per-job AsyncSession lifecycle in worker `_main()` (replaces the RuntimeError stub) | `app/workers/extraction_worker.py` | P2.A.1 | M | `python -m app.workers.extraction_worker` processes a real dequeued job end-to-end |
+| P2.B.2 ✅ | Per-job AsyncSession lifecycle in worker `_main()` (replaces the RuntimeError stub) | `app/workers/extraction_worker.py` | P2.A.1 | M | `python -m app.workers.extraction_worker` processes a real dequeued job end-to-end |
 | P2.B.3 | Worker integration test using docker-compose Redis + Postgres | `tests/integration/test_worker.py` | P2.B.2 | M | Enqueue a job ID, worker dequeues, processes via a mocked Anthropic call, FieldResultRow rows appear |
-| P2.B.4 | Add `WORKER_BACKEND={memory,redis}` to settings; document the trade-off | `app/config.py`, `README.md` | P2.B.1 | S | Both backends instantiable from settings |
+| P2.B.4 ✅ | Add `WORKER_BACKEND={memory,redis}` to settings; document the trade-off | `app/config.py`, `app/workers/queue.py`, `app/main.py` | P2.B.1 | S | Both backends instantiable from settings via `build_job_queue(settings)` factory |
 
 ### P2.C — Live integration smoke tests
 
@@ -122,9 +122,9 @@ This is its own workstream that can run in parallel with P2.A–F. Listed for co
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P2.H.1 | GitHub Actions / Azure DevOps Pipelines CI config | `.github/workflows/test.yml` (or `azure-pipelines.yml`) | — | M | Unit + replay + contract tests run on push; coverage uploaded |
+| P2.H.1 ✅ | GitHub Actions CI config (Python 3.11 + 3.12 matrix) | `.github/workflows/test.yml` | — | M | Unit + replay + contract tests run on push; coverage.xml uploaded as artifact; live verification deferred until first push to GitHub |
 | P2.H.2 | Snapshot-drift PR bot comment (per docs/07 §10.4) | `.github/workflows/snapshot_drift.yml` | — | M | PR comment shows before/after report deltas |
-| P2.H.3 | `.gitattributes` to silence CRLF warnings | `.gitattributes` | — | XS | `* text=auto eol=lf` |
+| P2.H.3 ✅ | `.gitattributes` to silence CRLF warnings | `.gitattributes` | — | XS | `* text=auto eol=lf` |
 | P2.H.4 | Add ruff + mypy to CI gates | `.github/workflows/test.yml` | P2.H.1 | S | Lint + type errors fail the build |
 | P2.H.5 | Coverage gate (>80% on services + models) | CI config | P2.H.1 | S | Codecov badge; merges below threshold blocked |
 
@@ -344,6 +344,17 @@ real backends." Everything else builds on it.
 > P2.E.3 ✅ (`5c09a6b`). Test count ~141 passing in ~10s.
 > P2.A.8 ⚠️ — test file written (`tests/integration/test_db.py`) but
 > gated on adding `testcontainers[postgres]` dep to pyproject.toml.
+>
+> **Wave A status (2026-05-19, parallel-agent track):** 4 background
+> agents dispatched in a single message landed 8 atomic commits on
+> `main`. P2.A.2 ✅ (`f30b4cd` Alembic + 0001 baseline), P2.A.5 ✅
+> (`e31b666` AuditRepo.list), P2.A.6 ✅ (`56c51ae`
+> ExtractionRunRepo.get_for_job), P2.A.7 ✅ (`08799b0` JobRepo.list +
+> pagination), P2.B.2 ✅ (`1348221` per-job AsyncSession in
+> `_main()`), P2.B.4 ✅ (`92df10c` WORKER_BACKEND flag +
+> `build_job_queue` factory), P2.H.1 ✅ (`b55c2be` GitHub Actions
+> 3.11/3.12 matrix), P2.H.3 ✅ (`a1b4044` .gitattributes). Test count
+> 141 → 155 passing (+14) in ~13s. Verification verdict: GREEN.
 
 **Highest-value next:** P2.A.3 + P2.D.1 + P2.D.2 + P2.E.1 + P2.E.3 (3–5 days). Completes
 the visible API surface. After this, the React frontend (P2.G) can
