@@ -84,5 +84,21 @@ mismatch). Replay tests parametrize across them in `tests/replay/test_replay.py`
 ## Coverage target
 
 Per `docs/05` §19: **unit + replay should run in < 5 seconds** on a dev
-laptop. We're at ~6s as of V1 with 119 tests — slightly over target but
-acceptable. Profile if it climbs significantly.
+laptop. As of Phase 2 Sprint 2 we're at ~9s with ~145 tests — slightly
+over target but acceptable. Profile if it climbs significantly.
+
+## Integration tier (Phase 2)
+
+`tests/integration/` is the **opt-in, Docker-or-API tier**:
+
+- `test_live_extraction.py` — `@pytest.mark.live`, real Anthropic API.
+  Skipped unless `ANTHROPIC_API_KEY` is set to a non-dummy value.
+- `test_blob.py` — `@pytest.mark.integration`, Azurite via testcontainers.
+  Skipped if Docker isn't running.
+- `test_db.py` — `@pytest.mark.integration`, Postgres via testcontainers.
+  Exercises every repo (Job, FieldResult, Discrepancy, Audit, ExtractionRun)
+  against a real asyncpg session. Skipped if Docker or
+  `testcontainers[postgres]` isn't available.
+
+`make test` excludes integration AND live. `make test-integration` runs
+the Docker ones; `make test-live` runs the paid ones.

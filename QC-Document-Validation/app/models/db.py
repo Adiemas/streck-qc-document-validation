@@ -23,6 +23,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
@@ -267,6 +268,24 @@ class JobRepo:
             row.completed_at = datetime.now(timezone.utc)
             await self._s.flush()
 
+    async def update_denormalized(
+        self,
+        job_id: UUID,
+        lot_number: Optional[str],
+        po_number: Optional[str],
+    ) -> None:
+        """Backfill the denormalized ``lot_number`` and ``po_number`` columns.
+
+        Called by ``ExtractionService`` after extraction completes so the
+        review queue can list jobs by lot without a deep JSONB query. Either
+        value may be ``None`` — pass through.
+        """
+        row = await self.get(job_id)
+        if row is not None:
+            row.lot_number = lot_number
+            row.po_number = po_number
+            await self._s.flush()
+
 
 class ExtractionRunRepo:
     def __init__(self, session: AsyncSession) -> None:
@@ -318,6 +337,16 @@ class FieldResultRepo:
             )
         await self._s.flush()
 
+    async def list(self, job_id: UUID) -> list[FieldResultRow]:
+        """All per-field results for a job, ordered deterministically by field name."""
+        stmt = (
+            select(FieldResultRow)
+            .where(FieldResultRow.job_id == job_id)
+            .order_by(FieldResultRow.field_name)
+        )
+        result = await self._s.execute(stmt)
+        return list(result.scalars().all())
+
 
 class AuditRepo:
     def __init__(self, session: AsyncSession) -> None:
@@ -339,3 +368,104 @@ class AuditRepo:
             )
         )
         await self._s.flush()
+
+
+class DiscrepancyRepo:
+    """Persisted failed-field records with reviewer resolution state.
+
+    A Discrepancy is created for every FieldResult with status==FAIL
+    (P2.D.2). The reviewer UI patches one via PATCH /api/field_results/{id}
+    (P2.E.3) — that endpoint receives a *result_id*, so we look up the
+    Discrepancy via the (job_id, field_name) join in
+    ``get_by_field_result``.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def create(
+        self,
+        *,
+        job_id: UUID,
+        field_name: str,
+        po_value: Optional[str],
+        coc_value: Optional[str],
+        po_raw_value: Optional[str],
+        coc_raw_value: Optional[str],
+        comparison_type: str,
+        explanation: str,
+        po_citation: Optional[dict[str, Any]] = None,
+        coc_citation: Optional[dict[str, Any]] = None,
+        low_confidence_flag: bool = False,
+    ) -> UUID:
+        row = DiscrepancyRow(
+            job_id=job_id,
+            field_name=field_name,
+            po_value=po_value,
+            coc_value=coc_value,
+            po_raw_value=po_raw_value,
+            coc_raw_value=coc_raw_value,
+            comparison_type=comparison_type,
+            explanation=explanation,
+            po_citation=po_citation,
+            coc_citation=coc_citation,
+            low_confidence_flag=low_confidence_flag,
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row.discrepancy_id
+
+    async def get(self, discrepancy_id: UUID) -> Optional[DiscrepancyRow]:
+        return await self._s.get(DiscrepancyRow, discrepancy_id)
+
+    async def get_by_field_result(self, result_id: UUID) -> Optional[DiscrepancyRow]:
+        """Resolve a Discrepancy from a field_result row id.
+
+        The PATCH /api/field_results/{result_id} endpoint receives the
+        FieldResultRow PK; the matching Discrepancy shares (job_id, field_name)
+        but has its own PK. Joins on those two columns and returns the latest
+        row (there's normally one per failed field, but be defensive).
+        """
+        stmt = (
+            select(DiscrepancyRow)
+            .join(
+                FieldResultRow,
+                (FieldResultRow.job_id == DiscrepancyRow.job_id)
+                & (FieldResultRow.field_name == DiscrepancyRow.field_name),
+            )
+            .where(FieldResultRow.result_id == result_id)
+            .order_by(DiscrepancyRow.created_at.desc())
+            .limit(1)
+        )
+        result = await self._s.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def set_resolution(
+        self,
+        discrepancy_id: UUID,
+        *,
+        action: str,
+        notes: str,
+        resolved_by: str,
+    ) -> None:
+        row = await self.get(discrepancy_id)
+        if row is None:
+            return
+        row.status = "RESOLVED"
+        row.resolution_action = action
+        row.resolution_notes = notes
+        row.resolved_by = resolved_by
+        row.resolved_at = datetime.now(timezone.utc)
+        await self._s.flush()
+
+    async def list_open(self, job_id: UUID) -> list[DiscrepancyRow]:
+        stmt = (
+            select(DiscrepancyRow)
+            .where(
+                DiscrepancyRow.job_id == job_id,
+                DiscrepancyRow.status == "OPEN",
+            )
+            .order_by(DiscrepancyRow.field_name)
+        )
+        result = await self._s.execute(stmt)
+        return list(result.scalars().all())

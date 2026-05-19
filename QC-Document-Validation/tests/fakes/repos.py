@@ -58,6 +58,16 @@ class FakeJobRepo:
         if job_id in self.jobs:
             self.jobs[job_id].completed_at = datetime.now(timezone.utc)
 
+    async def update_denormalized(
+        self,
+        job_id: UUID,
+        lot_number: Optional[str],
+        po_number: Optional[str],
+    ) -> None:
+        if job_id in self.jobs:
+            self.jobs[job_id].lot_number = lot_number
+            self.jobs[job_id].po_number = po_number
+
 
 @dataclass
 class _RunRecord:
@@ -114,6 +124,130 @@ class FakeFieldResultRepo:
 
     async def insert_many(self, job_id: UUID, results: list[FieldResult]) -> None:
         self.inserts.append((job_id, list(results)))
+
+    async def list(self, job_id: UUID) -> list[FieldResult]:
+        """All FieldResults persisted for a job, ordered by field_name.
+
+        Returns the original Pydantic ``FieldResult`` objects (not ORM rows);
+        consumers should access fields via attribute regardless of the
+        underlying repo type.
+        """
+        flat: list[FieldResult] = []
+        for jid, results in self.inserts:
+            if jid == job_id:
+                flat.extend(results)
+        return sorted(flat, key=lambda r: r.field_name)
+
+
+@dataclass
+class _DiscrepancyState:
+    discrepancy_id: UUID
+    job_id: UUID
+    field_name: str
+    po_value: Optional[str]
+    coc_value: Optional[str]
+    po_raw_value: Optional[str] = None
+    coc_raw_value: Optional[str] = None
+    comparison_type: str = "exact"
+    explanation: str = ""
+    po_citation: Optional[dict[str, Any]] = None
+    coc_citation: Optional[dict[str, Any]] = None
+    low_confidence_flag: bool = False
+    status: str = "OPEN"
+    resolution_action: Optional[str] = None
+    resolution_notes: Optional[str] = None
+    resolved_by: Optional[str] = None
+    resolved_at: Optional[datetime] = None
+
+
+class FakeDiscrepancyRepo:
+    """In-memory fake for `DiscrepancyRepo`.
+
+    Captures both the linkage by `result_id` (for `get_by_field_result`)
+    and by `discrepancy_id` (for `get` / `set_resolution`). Tests register
+    a `result_id → (job_id, field_name)` mapping via `bind_field_result`
+    so the join lookup works without a real session.
+    """
+
+    def __init__(self) -> None:
+        self.discrepancies: dict[UUID, _DiscrepancyState] = {}
+        # result_id -> (job_id, field_name) — populated by tests / orchestrator.
+        self._result_links: dict[UUID, tuple[UUID, str]] = {}
+
+    def bind_field_result(self, result_id: UUID, job_id: UUID, field_name: str) -> None:
+        """Register a FieldResultRow.result_id linkage so the join lookup works."""
+        self._result_links[result_id] = (job_id, field_name)
+
+    async def create(
+        self,
+        *,
+        job_id: UUID,
+        field_name: str,
+        po_value: Optional[str],
+        coc_value: Optional[str],
+        po_raw_value: Optional[str],
+        coc_raw_value: Optional[str],
+        comparison_type: str,
+        explanation: str,
+        po_citation: Optional[dict[str, Any]] = None,
+        coc_citation: Optional[dict[str, Any]] = None,
+        low_confidence_flag: bool = False,
+    ) -> UUID:
+        did = uuid4()
+        self.discrepancies[did] = _DiscrepancyState(
+            discrepancy_id=did,
+            job_id=job_id,
+            field_name=field_name,
+            po_value=po_value,
+            coc_value=coc_value,
+            po_raw_value=po_raw_value,
+            coc_raw_value=coc_raw_value,
+            comparison_type=comparison_type,
+            explanation=explanation,
+            po_citation=po_citation,
+            coc_citation=coc_citation,
+            low_confidence_flag=low_confidence_flag,
+        )
+        return did
+
+    async def get(self, discrepancy_id: UUID) -> Optional[_DiscrepancyState]:
+        return self.discrepancies.get(discrepancy_id)
+
+    async def get_by_field_result(self, result_id: UUID) -> Optional[_DiscrepancyState]:
+        link = self._result_links.get(result_id)
+        if link is None:
+            return None
+        job_id, field_name = link
+        # Return the most recent OPEN-or-otherwise discrepancy matching (job, field).
+        matches = [
+            d
+            for d in self.discrepancies.values()
+            if d.job_id == job_id and d.field_name == field_name
+        ]
+        return matches[-1] if matches else None
+
+    async def set_resolution(
+        self,
+        discrepancy_id: UUID,
+        *,
+        action: str,
+        notes: str,
+        resolved_by: str,
+    ) -> None:
+        d = self.discrepancies.get(discrepancy_id)
+        if d is None:
+            return
+        d.status = "RESOLVED"
+        d.resolution_action = action
+        d.resolution_notes = notes
+        d.resolved_by = resolved_by
+        d.resolved_at = datetime.now(timezone.utc)
+
+    async def list_open(self, job_id: UUID) -> list[_DiscrepancyState]:
+        return sorted(
+            (d for d in self.discrepancies.values() if d.job_id == job_id and d.status == "OPEN"),
+            key=lambda d: d.field_name,
+        )
 
 
 class FakeAuditRepo:

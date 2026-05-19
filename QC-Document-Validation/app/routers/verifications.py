@@ -14,6 +14,26 @@ from app.middleware.auth import get_current_user
 router = APIRouter(prefix="/api/verifications", tags=["verifications"])
 
 
+def _to_dict(r) -> dict:
+    """Shape a FieldResult row into the API response dict.
+
+    Defensive across the two underlying repo types: the real
+    ``FieldResultRepo`` returns ``FieldResultRow`` ORM instances whose
+    ``status``/``comparison_type`` are plain strings; the fake returns
+    Pydantic ``FieldResult`` where they're enums. Normalize both to strings.
+    """
+    status = r.status.value if hasattr(r.status, "value") else r.status
+    ctype = r.comparison_type
+    ctype = ctype.value if hasattr(ctype, "value") else ctype
+    return {
+        "field_name": r.field_name,
+        "status": status,
+        "comparison_type": ctype,
+        "explanation": r.explanation,
+        "low_confidence_flag": r.low_confidence_flag,
+    }
+
+
 @router.get("/{job_id}")
 async def get_verification(
     job_id: UUID,
@@ -25,10 +45,8 @@ async def get_verification(
     if not job:
         raise HTTPException(404, "Job not found")
 
-    # NOTE: list method on FieldResultRepo isn't implemented yet (P1 was
-    # minimal). The orchestrator persists results; the V1 API can hydrate
-    # them lazily once the list method lands. For now, return job-level
-    # data so the API contract is stable.
+    field_rows = await field_repo.list(job_id)
+
     return {
         "job": {
             "id": str(getattr(job, "job_id", None) or getattr(job, "id", None) or job_id),
@@ -39,6 +57,5 @@ async def get_verification(
             "lot_number": getattr(job, "lot_number", None),
             "po_number": getattr(job, "po_number", None),
         },
-        # Field results placeholder — flesh out when ListFieldResultsRepo lands.
-        "field_results": [],
+        "field_results": [_to_dict(r) for r in field_rows],
     }

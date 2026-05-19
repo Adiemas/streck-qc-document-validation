@@ -29,9 +29,34 @@ from `tests/fakes/`, never with mocks of the underlying SDK.
 
 ```python
 class ExtractionService:
-    def __init__(self, *, anthropic, blob, validator, job_repo, ...):
+    def __init__(self, *, anthropic, blob, validator, job_repo,
+                 run_repo, field_result_repo, discrepancy_repo,
+                 audit, notifications):
         ...
 ```
+
+## ExtractionService pipeline (one job, end-to-end)
+
+11 ordered steps inside `process_job`:
+
+1. status → EXTRACTING + audit `EXTRACTION_STARTED`
+2. Download both PDFs from blob storage (parallel)
+3. Upload both to Anthropic Files API (parallel)
+4. Single-call `extract_cross_document` with structured output + citations
+5. Persist `ExtractionRunRow` (raw + parsed responses, usage, latency)
+6. status → VALIDATING + run `ValidationEngine` → `ValidationReport`
+7. `FieldResultRepo.insert_many` — per-field PASS/FAIL outcomes
+8. **`DiscrepancyRepo.create` for every FAILed field** (P2.D.2) —
+   captures po/coc/raw/citations for the reviewer UI
+9. **`JobRepo.update_denormalized(lot, po)`** (P2.D.1) — backfill
+   denorm columns so the review queue can list by lot
+10. status → PASSED | FAILED + `set_completed` + audit `EXTRACTION_COMPLETED`
+11. On FAIL: `notifications.send_failure_alert` (V1 stub, V2 Graph). Failures
+    in the alert path must NOT roll back the job — log and continue.
+12. Cleanup Files API uploads (best-effort, `return_exceptions=True`)
+
+The orchestrator owns the transaction boundary — repo writes happen
+inside a single session, committed by the caller (worker or CLI).
 
 ## Adding a new service
 

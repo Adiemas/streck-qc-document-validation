@@ -28,22 +28,28 @@ async def lifespan(app: FastAPI):
     """Startup / shutdown hooks."""
     log.info("app_starting", env=settings.environment)
     # Lazy imports — keep module import cheap for tests that don't need them
+    from app.db import create_engine_and_sessionmaker
     from app.integrations.anthropic_client import AnthropicClient
     from app.integrations.blob_storage import BlobStore
     from app.services.notifications import StubNotificationService
     from app.services.rule_loader import RuleLoader
     from app.services.validation import ValidationEngine
+    from app.workers.queue import InMemoryJobQueue
 
     try:
         app.state.rule_loader = RuleLoader("config/validation_rules.yaml", watch=True)
         app.state.validator = ValidationEngine(app.state.rule_loader)
+        app.state.engine, app.state.session_maker = create_engine_and_sessionmaker(
+            settings.database_url
+        )
         app.state.anthropic = AnthropicClient()
         app.state.blob = BlobStore.from_connection_string(settings.azure_storage_conn)
         app.state.notifications = StubNotificationService()
-        # Queue is wired in P6 (RedisJobQueue); placeholder here so routes
-        # that depend on `get_job_queue` get a clear error rather than
-        # AttributeError.
-        app.state.queue = None
+        # In-memory queue is the dev/test default. P2.B.4 adds a
+        # WORKER_BACKEND setting to swap in RedisJobQueue for multi-worker
+        # deployments; production target on Azure is Service Bus (ADR-018,
+        # P5.D.6) — wired through the same JobQueue interface.
+        app.state.queue = InMemoryJobQueue()
         log.info("app_ready")
     except Exception as exc:
         log.error("app_startup_failed", error=str(exc))
@@ -58,6 +64,12 @@ async def lifespan(app: FastAPI):
     blob = getattr(app.state, "blob", None)
     if blob is not None:
         await blob.close()
+    engine = getattr(app.state, "engine", None)
+    if engine is not None:
+        await engine.dispose()
+    queue = getattr(app.state, "queue", None)
+    if queue is not None:
+        await queue.close()
 
 
 app = FastAPI(

@@ -1,7 +1,8 @@
 """PATCH /api/field_results/{result_id} — record a reviewer override.
 
-Records the resolution action in the discrepancies table, appends an
-audit event, and fires the override notification (docs/08 §5).
+Looks up the Discrepancy linked to the FieldResult row, records the
+resolution action in the discrepancies table, appends an audit event,
+and fires the override notification (docs/08 §5).
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ from pydantic import BaseModel
 
 from app.dependencies import (
     get_audit_service,
+    get_discrepancy_repo,
+    get_job_repo,
     get_notification_service,
 )
 from app.middleware.auth import get_current_user
@@ -32,42 +35,59 @@ async def override_field_result(
     current_user: str = Depends(get_current_user),
     audit=Depends(get_audit_service),
     notifications=Depends(get_notification_service),
+    disc_repo=Depends(get_discrepancy_repo),
+    job_repo=Depends(get_job_repo),
 ):
     """Record a reviewer's action on a failed field.
 
-    NOTE: V1 stub — the full DiscrepancyRepo.set_resolution lands when the
-    review UI does. For now we record the audit + fire the notification so
-    the contract is stable and the email path is verified.
+    Resolves the underlying Discrepancy via (job_id, field_name) join,
+    persists the resolution, audits the override, and notifies the QC
+    distribution list per docs/08 §5.
     """
     if not body.notes.strip():
         raise HTTPException(422, "notes are required")
 
+    disc = await disc_repo.get_by_field_result(result_id)
+    if disc is None:
+        raise HTTPException(404, "No failed field found for that result_id")
+
+    job = await job_repo.get(disc.job_id)
+
+    await disc_repo.set_resolution(
+        disc.discrepancy_id,
+        action=body.action.value,
+        notes=body.notes,
+        resolved_by=current_user,
+    )
+
     await audit.record(
-        job_id=None,  # filled in when DiscrepancyRepo lookup lands
+        job_id=disc.job_id,
         actor=current_user,
         action=f"OVERRIDE_{body.action.value}",
         payload={
             "result_id": str(result_id),
+            "discrepancy_id": str(disc.discrepancy_id),
+            "field_name": disc.field_name,
             "notes": body.notes,
         },
     )
 
-    # V1: lot/field aren't looked up yet (no DiscrepancyRepo lookup).
-    # Fire the alert with placeholder identifiers so the path is exercised.
     await notifications.send_override_alert(
-        job_id="(pending repo lookup)",
-        lot_number="(pending repo lookup)",
-        field_name="(pending repo lookup)",
+        job_id=str(disc.job_id),
+        lot_number=(getattr(job, "lot_number", None) if job is not None else None) or "(unknown)",
+        field_name=disc.field_name,
         reviewer=current_user,
         original_status="FAIL",
         action=body.action.value,
-        po_value=None,
-        coc_value=None,
+        po_value=disc.po_value,
+        coc_value=disc.coc_value,
         notes=body.notes,
     )
 
     return {
         "result_id": str(result_id),
+        "discrepancy_id": str(disc.discrepancy_id),
+        "job_id": str(disc.job_id),
         "status": "RESOLVED",
         "resolution_action": body.action.value,
         "resolved_by": current_user,

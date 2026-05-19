@@ -52,6 +52,11 @@ def get_audit_repo(session=Depends(get_session)):
     return AuditRepo(session)
 
 
+def get_discrepancy_repo(session=Depends(get_session)):
+    from app.models.db import DiscrepancyRepo
+    return DiscrepancyRepo(session)
+
+
 # --------------------------------------------------------------------- #
 # Service providers
 # --------------------------------------------------------------------- #

@@ -25,7 +25,7 @@ import structlog
 
 from app.integrations.anthropic_client import AnthropicClient
 from app.integrations.blob_storage import BlobStore
-from app.models.db import ExtractionRunRepo, FieldResultRepo, JobRepo
+from app.models.db import DiscrepancyRepo, ExtractionRunRepo, FieldResultRepo, JobRepo
 from app.models.enums import FieldStatus
 from app.models.extraction import CrossDocumentExtraction, ValidationReport
 from app.services.audit import AuditService
@@ -51,6 +51,7 @@ class ExtractionService:
         job_repo: JobRepo,
         run_repo: ExtractionRunRepo,
         field_result_repo: FieldResultRepo,
+        discrepancy_repo: DiscrepancyRepo,
         audit: AuditService,
         notifications: INotificationService,
         extraction_prompt_path: str = "config/prompts/extraction.md",
@@ -61,6 +62,7 @@ class ExtractionService:
         self.job_repo = job_repo
         self.run_repo = run_repo
         self.field_result_repo = field_result_repo
+        self.discrepancy_repo = discrepancy_repo
         self.audit = audit
         self.notifications = notifications
         self._extraction_prompt_path = extraction_prompt_path
@@ -120,6 +122,43 @@ class ExtractionService:
 
         # 6. Persist field results
         await self.field_result_repo.insert_many(job_id, report.field_results)
+
+        # 6b. Persist a Discrepancy row for every FAILed field. These are
+        # the rows the reviewer UI iterates to resolve a job. Errors here
+        # bubble so the orchestrator's transaction rolls back cleanly.
+        for r in report.field_results:
+            if r.status != FieldStatus.FAIL:
+                continue
+            await self.discrepancy_repo.create(
+                job_id=job_id,
+                field_name=r.field_name,
+                po_value=r.po_value,
+                coc_value=r.coc_value,
+                po_raw_value=r.po_raw_value,
+                coc_raw_value=r.coc_raw_value,
+                comparison_type=r.comparison_type.value,
+                explanation=r.explanation,
+                po_citation=(
+                    r.po_citation.model_dump(mode="json")
+                    if r.po_citation is not None
+                    else None
+                ),
+                coc_citation=(
+                    r.coc_citation.model_dump(mode="json")
+                    if r.coc_citation is not None
+                    else None
+                ),
+                low_confidence_flag=r.low_confidence_flag,
+            )
+
+        # 6a. Backfill denormalized lot_number + po_number on the parent
+        # VerificationJob row so the review queue can list jobs by lot
+        # without a deep JSONB query. Either may be None — pass through.
+        await self.job_repo.update_denormalized(
+            job_id,
+            lot_number=extraction.production_order.lot_number.value,
+            po_number=extraction.production_order.po_number.value,
+        )
 
         # 7. Finalize status
         final_status = "FAILED" if report.fields_failed > 0 else "PASSED"

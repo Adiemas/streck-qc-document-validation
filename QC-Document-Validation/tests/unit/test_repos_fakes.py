@@ -1,0 +1,144 @@
+"""Parity tests for the fake repos in ``tests/fakes/repos.py``.
+
+These pin the **public contract** that production code relies on; the fakes
+substitute for the real SQLAlchemy repos via ``dependency_overrides`` in
+router tests. Mismatches here surface as runtime KeyErrors / AttributeErrors
+in routers, so the cheaper-than-Postgres unit test is worth it.
+
+Real-engine round-trips live in ``tests/integration/test_db.py`` (P2.A.8).
+"""
+from __future__ import annotations
+
+from uuid import uuid4
+
+from app.models.enums import ComparisonType, FieldStatus
+from app.models.extraction import FieldResult
+from tests.fakes.repos import FakeDiscrepancyRepo, FakeFieldResultRepo
+
+
+def _fr(name: str, status: FieldStatus = FieldStatus.PASS) -> FieldResult:
+    return FieldResult(
+        field_name=name,
+        status=status,
+        comparison_type=ComparisonType.EXACT,
+        explanation="...",
+        low_confidence_flag=False,
+    )
+
+
+class TestFakeFieldResultRepoList:
+    async def test_list_returns_results_for_job(self) -> None:
+        repo = FakeFieldResultRepo()
+        job = uuid4()
+        await repo.insert_many(job, [_fr("lot_number"), _fr("product_code")])
+
+        out = await repo.list(job)
+
+        assert [r.field_name for r in out] == ["lot_number", "product_code"]
+
+    async def test_list_is_ordered_by_field_name(self) -> None:
+        repo = FakeFieldResultRepo()
+        job = uuid4()
+        await repo.insert_many(
+            job,
+            [_fr("product_code"), _fr("expiration_date"), _fr("lot_number")],
+        )
+
+        out = await repo.list(job)
+
+        assert [r.field_name for r in out] == [
+            "expiration_date",
+            "lot_number",
+            "product_code",
+        ]
+
+    async def test_list_scopes_to_requested_job(self) -> None:
+        repo = FakeFieldResultRepo()
+        a, b = uuid4(), uuid4()
+        await repo.insert_many(a, [_fr("lot_number")])
+        await repo.insert_many(b, [_fr("product_code")])
+
+        out_a = await repo.list(a)
+        out_b = await repo.list(b)
+
+        assert [r.field_name for r in out_a] == ["lot_number"]
+        assert [r.field_name for r in out_b] == ["product_code"]
+
+    async def test_list_empty_for_unknown_job(self) -> None:
+        repo = FakeFieldResultRepo()
+        out = await repo.list(uuid4())
+        assert out == []
+
+
+def _discrepancy_kwargs(**overrides):
+    base = dict(
+        job_id=uuid4(),
+        field_name="lot_number",
+        po_value="L0001",
+        coc_value="L0002",
+        po_raw_value="L0001",
+        coc_raw_value="L0002",
+        comparison_type="exact",
+        explanation="lot_number mismatch",
+    )
+    base.update(overrides)
+    return base
+
+
+class TestFakeDiscrepancyRepo:
+    async def test_create_and_get_round_trips(self) -> None:
+        repo = FakeDiscrepancyRepo()
+        did = await repo.create(**_discrepancy_kwargs())
+        row = await repo.get(did)
+        assert row is not None
+        assert row.field_name == "lot_number"
+        assert row.po_value == "L0001"
+        assert row.coc_value == "L0002"
+        assert row.status == "OPEN"
+
+    async def test_get_by_field_result_resolves_via_bound_link(self) -> None:
+        repo = FakeDiscrepancyRepo()
+        job = uuid4()
+        result_id = uuid4()
+        await repo.create(**_discrepancy_kwargs(job_id=job, field_name="lot_number"))
+        repo.bind_field_result(result_id, job, "lot_number")
+
+        row = await repo.get_by_field_result(result_id)
+        assert row is not None
+        assert row.field_name == "lot_number"
+        assert row.job_id == job
+
+    async def test_get_by_field_result_unknown_id_returns_none(self) -> None:
+        repo = FakeDiscrepancyRepo()
+        assert await repo.get_by_field_result(uuid4()) is None
+
+    async def test_set_resolution_transitions_status_and_records_reviewer(self) -> None:
+        repo = FakeDiscrepancyRepo()
+        did = await repo.create(**_discrepancy_kwargs())
+        await repo.set_resolution(
+            did, action="COC_INCORRECT", notes="reissue", resolved_by="qc@streck.local"
+        )
+        row = await repo.get(did)
+        assert row is not None
+        assert row.status == "RESOLVED"
+        assert row.resolution_action == "COC_INCORRECT"
+        assert row.resolution_notes == "reissue"
+        assert row.resolved_by == "qc@streck.local"
+        assert row.resolved_at is not None
+
+    async def test_list_open_excludes_resolved_and_scopes_to_job(self) -> None:
+        repo = FakeDiscrepancyRepo()
+        job_a, job_b = uuid4(), uuid4()
+        await repo.create(**_discrepancy_kwargs(job_id=job_a, field_name="lot_number"))
+        d2 = await repo.create(**_discrepancy_kwargs(job_id=job_a, field_name="expiration_date"))
+        await repo.create(**_discrepancy_kwargs(job_id=job_b, field_name="lot_number"))
+        await repo.set_resolution(
+            d2, action="FALSE_POSITIVE", notes="...", resolved_by="qc@streck.local"
+        )
+
+        out = await repo.list_open(job_a)
+        assert [d.field_name for d in out] == ["lot_number"]
+
+
+# Touch FieldStatus to ensure import isn't dead — used by the helper.
+_ = FieldStatus.FAIL

@@ -28,8 +28,8 @@ async def handler(
 |---|---|---|---|
 | `GET` | `/health` | `main.py` | Liveness check |
 | `POST` | `/api/verifications` | `uploads.py` | Upload 2 PDFs, return 202 + job_id |
-| `GET` | `/api/verifications/{id}` | `verifications.py` | Status + field results (P2.E.1: full field_results) |
-| `PATCH` | `/api/field_results/{id}` | `field_results.py` | Reviewer override (P2.E.3: real discrepancy lookup) |
+| `GET` | `/api/verifications/{id}` | `verifications.py` | Status + real field_results from FieldResultRepo.list |
+| `PATCH` | `/api/field_results/{id}` | `field_results.py` | Reviewer override; resolves Discrepancy via `DiscrepancyRepo.get_by_field_result` (404 if no FAIL row exists for that result_id) |
 | `GET` | `/api/files/{job_id}/{po\|coc}` | `files.py` | Stream source PDF |
 | `GET` | `/debug/jobs/{id}/trace` | `debug.py` | Full job state dump (non-prod only) |
 | `POST` | `/debug/jobs/{id}/replay` | `debug.py` | Re-run validation (P2.E.6: real impl) |
@@ -66,6 +66,15 @@ async def handler(
 - `413` — payload too large (32MB Anthropic limit)
 - `422` — validation error (Pydantic / FastAPI)
 - `5xx` — never raise these manually; let exceptions bubble for the global handler
+
+## ORM-vs-Pydantic defensive shaping
+
+Routers should be defensive about whether their repo dep returns ORM rows
+(production: real SQLAlchemy repos) or Pydantic models (tests: fakes).
+See the `_to_dict` helper in `verifications.py` for the pattern: use
+`getattr` with `hasattr(x, "value")` to handle both enum-string and
+plain-string `status` / `comparison_type` shapes. Don't assume one or
+the other in the router body.
 
 ## DON'T
 

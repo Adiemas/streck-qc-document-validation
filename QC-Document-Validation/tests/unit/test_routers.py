@@ -24,6 +24,7 @@ def client():
         get_audit_repo,
         get_audit_service,
         get_blob_store,
+        get_discrepancy_repo,
         get_field_result_repo,
         get_job_queue,
         get_job_repo,
@@ -36,6 +37,7 @@ def client():
     from tests.fakes.notification_service import FakeNotificationService
     from tests.fakes.repos import (
         FakeAuditRepo,
+        FakeDiscrepancyRepo,
         FakeExtractionRunRepo,
         FakeFieldResultRepo,
         FakeJobRepo,
@@ -46,6 +48,7 @@ def client():
     run_repo = FakeExtractionRunRepo()
     fr_repo = FakeFieldResultRepo()
     audit_repo = FakeAuditRepo()
+    disc_repo = FakeDiscrepancyRepo()
     notifications = FakeNotificationService()
 
     class _StubQueue:
@@ -62,6 +65,7 @@ def client():
     app.dependency_overrides[get_field_result_repo] = lambda: fr_repo
     app.dependency_overrides[get_audit_repo] = lambda: audit_repo
     app.dependency_overrides[get_audit_service] = lambda: AuditService(audit_repo)
+    app.dependency_overrides[get_discrepancy_repo] = lambda: disc_repo
     app.dependency_overrides[get_blob_store] = lambda: blob
     app.dependency_overrides[get_anthropic_client] = lambda: object()
     app.dependency_overrides[get_notification_service] = lambda: notifications
@@ -75,6 +79,7 @@ def client():
         "run_repo": run_repo,
         "field_result_repo": fr_repo,
         "audit_repo": audit_repo,
+        "discrepancy_repo": disc_repo,
         "notifications": notifications,
         "queue": queue,
     }
@@ -155,7 +160,58 @@ def test_get_verification_returns_job_when_present(client: TestClient):
     assert body["job"]["id"] == job_id
     assert body["job"]["status"] == "PENDING"
     assert body["job"]["submitted_by"] == "dev@streck.local"
-    assert "field_results" in body
+    # No field_results have been persisted yet for a freshly-uploaded job.
+    assert body["field_results"] == []
+
+
+def test_get_verification_returns_persisted_field_results(client: TestClient):
+    """P2.E.1 — GET hydrates field_results from FieldResultRepo.list."""
+    import asyncio
+
+    from app.models.enums import ComparisonType, FieldStatus
+    from app.models.extraction import FieldResult
+
+    r = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4", "application/pdf"),
+        },
+    )
+    job_id_str = r.json()["job_id"]
+    job_id = UUID(job_id_str)
+
+    # Seed two field results directly through the fake.
+    seeded = [
+        FieldResult(
+            field_name="lot_number",
+            status=FieldStatus.PASS,
+            comparison_type=ComparisonType.EXACT,
+            explanation="match",
+        ),
+        FieldResult(
+            field_name="expiration_date",
+            status=FieldStatus.FAIL,
+            comparison_type=ComparisonType.DATE,
+            explanation="PO says 2026-01-01, COC says 2026-02-01",
+            low_confidence_flag=True,
+        ),
+    ]
+    asyncio.run(client.fakes["field_result_repo"].insert_many(job_id, seeded))
+
+    r2 = client.get(f"/api/verifications/{job_id_str}")
+    assert r2.status_code == 200
+    body = r2.json()
+    # Ordered by field_name (expiration_date < lot_number alphabetically).
+    assert [f["field_name"] for f in body["field_results"]] == [
+        "expiration_date",
+        "lot_number",
+    ]
+    fail_row = body["field_results"][0]
+    assert fail_row["status"] == "FAIL"
+    assert fail_row["comparison_type"] == "date"
+    assert fail_row["low_confidence_flag"] is True
+    assert "2026-02-01" in fail_row["explanation"]
 
 
 # ============================================================
@@ -163,8 +219,46 @@ def test_get_verification_returns_job_when_present(client: TestClient):
 # ============================================================
 
 
-def test_override_records_audit_and_fires_notification(client: TestClient):
+def _seed_failed_discrepancy(client: TestClient, *, field_name: str = "lot_number"):
+    """Helper: seed a fake Discrepancy + linkage so PATCH can resolve it.
+
+    Returns ``(result_id, job_id, discrepancy_id)`` for assertions.
+    """
+    import asyncio
+
+    job_id = uuid4()
     result_id = uuid4()
+    # Seed the parent job so the job_repo.get(disc.job_id) lookup succeeds.
+    asyncio.run(
+        client.fakes["job_repo"].create(
+            job_id=job_id,
+            submitted_by="qc@streck.local",
+            po_blob_url="blob://po",
+            coc_blob_url="blob://coc",
+        )
+    )
+    client.fakes["job_repo"].jobs[job_id].lot_number = "LOT-12345"
+
+    disc_repo = client.fakes["discrepancy_repo"]
+    disc_id = asyncio.run(
+        disc_repo.create(
+            job_id=job_id,
+            field_name=field_name,
+            po_value="LOT-12345",
+            coc_value="LOT-12346",
+            po_raw_value="LOT-12345",
+            coc_raw_value="LOT-12346",
+            comparison_type="exact",
+            explanation="lot mismatch",
+        )
+    )
+    disc_repo.bind_field_result(result_id, job_id, field_name)
+    return result_id, job_id, disc_id
+
+
+def test_override_records_audit_and_fires_notification(client: TestClient):
+    result_id, job_id, disc_id = _seed_failed_discrepancy(client)
+
     r = client.patch(
         f"/api/field_results/{result_id}",
         json={"action": "FALSE_POSITIVE", "notes": "COC template strips suffix"},
@@ -173,9 +267,54 @@ def test_override_records_audit_and_fires_notification(client: TestClient):
     body = r.json()
     assert body["status"] == "RESOLVED"
     assert body["resolution_action"] == "FALSE_POSITIVE"
-    # Audit + notification
-    assert any(e["action"] == "OVERRIDE_FALSE_POSITIVE" for e in client.fakes["audit_repo"].events)
-    assert len(client.fakes["notifications"].override_alerts) == 1
+    assert body["discrepancy_id"] == str(disc_id)
+    assert body["job_id"] == str(job_id)
+
+    # Audit event has the real job_id (not None / not placeholder).
+    audit_events = [
+        e for e in client.fakes["audit_repo"].events
+        if e["action"] == "OVERRIDE_FALSE_POSITIVE"
+    ]
+    assert len(audit_events) == 1
+    assert audit_events[0]["job_id"] == job_id
+
+    # Notification has real values — no placeholders.
+    alerts = client.fakes["notifications"].override_alerts
+    assert len(alerts) == 1
+    alert = alerts[0]
+    assert alert["job_id"] == str(job_id)
+    assert alert["lot_number"] == "LOT-12345"
+    assert alert["field_name"] == "lot_number"
+    assert alert["po_value"] == "LOT-12345"
+    assert alert["coc_value"] == "LOT-12346"
+    assert "pending repo lookup" not in alert["lot_number"]
+
+
+def test_override_404_when_no_discrepancy(client: TestClient):
+    """PATCH against an unbound result_id has no Discrepancy → 404."""
+    r = client.patch(
+        f"/api/field_results/{uuid4()}",
+        json={"action": "FALSE_POSITIVE", "notes": "should 404"},
+    )
+    assert r.status_code == 404
+
+
+def test_override_marks_discrepancy_resolved(client: TestClient):
+    """After PATCH, the Discrepancy row reflects status=RESOLVED + resolver."""
+    result_id, _, disc_id = _seed_failed_discrepancy(client)
+
+    r = client.patch(
+        f"/api/field_results/{result_id}",
+        json={"action": "COC_INCORRECT", "notes": "vendor reissuing"},
+    )
+    assert r.status_code == 200
+
+    state = client.fakes["discrepancy_repo"].discrepancies[disc_id]
+    assert state.status == "RESOLVED"
+    assert state.resolution_action == "COC_INCORRECT"
+    assert state.resolution_notes == "vendor reissuing"
+    assert state.resolved_by == "dev@streck.local"
+    assert state.resolved_at is not None
 
 
 def test_override_rejects_empty_notes(client: TestClient):
