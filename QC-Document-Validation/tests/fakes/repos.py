@@ -24,12 +24,17 @@ class _JobState:
     completed_at: Optional[datetime] = None
     lot_number: Optional[str] = None
     po_number: Optional[str] = None
+    # Monotonic insertion counter — used by ``FakeJobRepo.list`` to mimic
+    # ``submitted_at DESC`` ordering without faking timestamps. Newer rows
+    # get larger values.
+    _insert_seq: int = 0
 
 
 class FakeJobRepo:
     def __init__(self) -> None:
         self.jobs: dict[UUID, _JobState] = {}
         self.status_transitions: list[tuple[UUID, str]] = []
+        self._next_seq: int = 0
 
     async def create(
         self,
@@ -44,7 +49,9 @@ class FakeJobRepo:
             submitted_by=submitted_by,
             po_blob_url=po_blob_url,
             coc_blob_url=coc_blob_url,
+            _insert_seq=self._next_seq,
         )
+        self._next_seq += 1
 
     async def get(self, job_id: UUID) -> Optional[_JobState]:
         return self.jobs.get(job_id)
@@ -67,6 +74,28 @@ class FakeJobRepo:
         if job_id in self.jobs:
             self.jobs[job_id].lot_number = lot_number
             self.jobs[job_id].po_number = po_number
+
+    async def list(
+        self,
+        *,
+        status: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[_JobState]:
+        """Newest-first paginated listing, optionally filtered by status.
+
+        Mirrors ``JobRepo.list``: insertion order (``_insert_seq``) stands
+        in for ``submitted_at``, with ``job_id`` as the deterministic
+        tiebreak. ``limit`` clamped to ``[1, 500]`` to match the real repo.
+        """
+        bounded_limit = max(1, min(limit, 500))
+        bounded_offset = max(0, offset)
+
+        rows = list(self.jobs.values())
+        if status is not None:
+            rows = [r for r in rows if r.status == status]
+        rows.sort(key=lambda r: (-r._insert_seq, r.job_id))
+        return rows[bounded_offset : bounded_offset + bounded_limit]
 
 
 @dataclass

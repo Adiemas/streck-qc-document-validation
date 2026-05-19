@@ -18,6 +18,7 @@ from tests.fakes.repos import (
     FakeDiscrepancyRepo,
     FakeExtractionRunRepo,
     FakeFieldResultRepo,
+    FakeJobRepo,
 )
 
 
@@ -221,6 +222,75 @@ class TestFakeExtractionRunRepoGetForJob:
     async def test_get_for_job_returns_none_for_unknown_job(self) -> None:
         repo = FakeExtractionRunRepo()
         assert await repo.get_for_job(uuid4()) is None
+
+
+async def _seed_jobs(repo: FakeJobRepo, statuses: list[str]) -> list[UUID]:
+    """Create N jobs in order; return the list of job_ids (oldest first)."""
+    ids: list[UUID] = []
+    for i, status in enumerate(statuses):
+        jid = uuid4()
+        await repo.create(
+            job_id=jid,
+            submitted_by="qc@streck",
+            po_blob_url=f"https://blob/po_{i}.pdf",
+            coc_blob_url=f"https://blob/coc_{i}.pdf",
+        )
+        if status != "PENDING":
+            await repo.update_status(jid, status)
+        ids.append(jid)
+    return ids
+
+
+class TestFakeJobRepoList:
+    async def test_list_returns_all_jobs_newest_first(self) -> None:
+        repo = FakeJobRepo()
+        ids = await _seed_jobs(repo, ["PENDING", "PENDING", "PENDING"])
+
+        out = await repo.list()
+
+        # Newest insert first → reverse insertion order.
+        assert [r.job_id for r in out] == list(reversed(ids))
+
+    async def test_list_filters_by_status(self) -> None:
+        repo = FakeJobRepo()
+        await _seed_jobs(repo, ["PASSED", "FAILED", "PENDING", "FAILED", "PASSED"])
+
+        failed = await repo.list(status="FAILED")
+        passed = await repo.list(status="PASSED")
+        pending = await repo.list(status="PENDING")
+
+        assert {r.status for r in failed} == {"FAILED"}
+        assert len(failed) == 2
+        assert {r.status for r in passed} == {"PASSED"}
+        assert len(passed) == 2
+        assert len(pending) == 1
+
+    async def test_list_paginates_via_limit_and_offset(self) -> None:
+        repo = FakeJobRepo()
+        ids = await _seed_jobs(repo, ["PENDING"] * 5)
+
+        page1 = await repo.list(limit=2, offset=0)
+        page2 = await repo.list(limit=2, offset=2)
+        page3 = await repo.list(limit=2, offset=4)
+
+        # ids[4] is newest, ids[0] is oldest
+        assert [r.job_id for r in page1] == [ids[4], ids[3]]
+        assert [r.job_id for r in page2] == [ids[2], ids[1]]
+        assert [r.job_id for r in page3] == [ids[0]]
+
+    async def test_list_clamps_limit_to_max(self) -> None:
+        repo = FakeJobRepo()
+        await _seed_jobs(repo, ["PENDING"] * 3)
+
+        # An absurd limit should not blow up; the fake clamps to 500.
+        out = await repo.list(limit=10_000)
+
+        assert len(out) == 3
+
+    async def test_list_empty_when_no_jobs(self) -> None:
+        repo = FakeJobRepo()
+        assert await repo.list() == []
+        assert await repo.list(status="FAILED") == []
 
 
 # Touch FieldStatus to ensure import isn't dead — used by the helper.

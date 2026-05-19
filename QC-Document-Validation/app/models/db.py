@@ -286,6 +286,41 @@ class JobRepo:
             row.po_number = po_number
             await self._s.flush()
 
+    async def list(
+        self,
+        *,
+        status: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[VerificationJobRow]:
+        """Filtered + paginated job listing for the review queue (P2.E.2).
+
+        When ``status`` is provided, narrows to that single status; otherwise
+        all jobs. Newest jobs first (``submitted_at`` DESC), with ``job_id``
+        as the deterministic tiebreak when timestamps collide (synthetic
+        fixtures often share submission times).
+
+        ``limit`` is clamped to ``[1, 500]`` defensively — paginated UIs
+        should never need a single page larger than this, and a runaway
+        request shouldn't be able to sweep the whole table.
+        """
+        bounded_limit = max(1, min(limit, 500))
+        bounded_offset = max(0, offset)
+
+        stmt = select(VerificationJobRow)
+        if status is not None:
+            stmt = stmt.where(VerificationJobRow.status == status)
+        stmt = (
+            stmt.order_by(
+                VerificationJobRow.submitted_at.desc(),
+                VerificationJobRow.job_id,
+            )
+            .offset(bounded_offset)
+            .limit(bounded_limit)
+        )
+        result = await self._s.execute(stmt)
+        return list(result.scalars().all())
+
 
 class ExtractionRunRepo:
     def __init__(self, session: AsyncSession) -> None:
