@@ -1,0 +1,14 @@
+* text=auto eol=lf
+
+# Binary files (don't touch line endings)
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.gif binary
+*.woff binary
+*.woff2 binary
+
+# Lock files (keep stable)
+*.lock binary
