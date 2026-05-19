@@ -47,4 +47,4 @@ def cmd(extraction_json: Path, po_pdf: Path, coc_pdf: Path, out: Path) -> None:
     highlight_pdf_from_extraction(
         coc_pdf.read_bytes(), extraction.coc, out / "coc_annotated.pdf"
     )
-    console.print(f"[green]✓[/green] Wrote annotated PDFs to {out}/")
+    console.print(f"[green][OK][/green] Wrote annotated PDFs to {out}/")

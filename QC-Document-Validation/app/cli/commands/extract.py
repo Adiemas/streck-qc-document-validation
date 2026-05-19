@@ -80,7 +80,7 @@ async def _run(
 
     extraction_path = out / "extraction.json"
     extraction_path.write_text(extraction.model_dump_json(indent=2), encoding="utf-8")
-    console.print(f"[green]✓[/green] Wrote {extraction_path}")
+    console.print(f"[green][OK][/green] Wrote {extraction_path}")
 
     if not no_validate:
         engine = ValidationEngine(RuleLoader("config/validation_rules.yaml", watch=False))
@@ -98,7 +98,7 @@ async def _run(
         highlight_pdf_from_extraction(
             coc_path.read_bytes(), extraction.coc, out / "coc_annotated.pdf"
         )
-        console.print(f"[green]✓[/green] Annotated PDFs at {out}/")
+        console.print(f"[green][OK][/green] Annotated PDFs at {out}/")
 
 
 def _print_results(report) -> None:

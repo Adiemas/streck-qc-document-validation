@@ -1,0 +1,281 @@
+{
+  "production_order": {
+    "lot_number": {
+      "field_name": "lot_number",
+      "value": "12345-A",
+      "raw_value_seen": "12345-A",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Lot Number: 12345-A",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "product_code": {
+      "field_name": "product_code",
+      "value": "ABC-100",
+      "raw_value_seen": "ABC-100",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Product Code: ABC-100",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "product_name": {
+      "field_name": "product_name",
+      "value": "CBC-XL Hematology Control",
+      "raw_value_seen": "CBC-XL Hematology Control",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Product Name: CBC-XL Hematology Control",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "manufacture_date": {
+      "field_name": "manufacture_date",
+      "value": "2025-03-15",
+      "raw_value_seen": "03/15/2025",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Manufacture Date: 03/15/2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "expiration_date": {
+      "field_name": "expiration_date",
+      "value": "2027-03-15",
+      "raw_value_seen": "03/15/2027",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Expiration Date: 03/15/2027",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "completion_date": {
+      "field_name": "completion_date",
+      "value": "2025-03-16",
+      "raw_value_seen": "03/16/2025",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Completion Date: 03/16/2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "quantity_produced": {
+      "field_name": "quantity_produced",
+      "value": "1000",
+      "raw_value_seen": "1,000",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Quantity Produced: 1,000",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "unit_of_measure": {
+      "field_name": "unit_of_measure",
+      "value": "vials",
+      "raw_value_seen": "vials",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Unit Of Measure: vials",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "po_number": {
+      "field_name": "po_number",
+      "value": "PO-987654",
+      "raw_value_seen": "PO-987654",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Po Number: PO-987654",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "customer_name": null
+  },
+  "coc": {
+    "lot_number": {
+      "field_name": "lot_number",
+      "value": "12345-A",
+      "raw_value_seen": "12345-A",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Lot Number: 12345-A",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "product_code": {
+      "field_name": "product_code",
+      "value": "ABC-100",
+      "raw_value_seen": "ABC-100",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Product Code: ABC-100",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "product_name": {
+      "field_name": "product_name",
+      "value": "CBC-XL Hematology Control",
+      "raw_value_seen": "CBC-XL Hematology Control",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Product Name: CBC-XL Hematology Control",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "manufacture_date": {
+      "field_name": "manufacture_date",
+      "value": "2025-03-15",
+      "raw_value_seen": "15-Mar-2025",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Manufacture Date: 15-Mar-2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "expiration_date": {
+      "field_name": "expiration_date",
+      "value": "2027-03-15",
+      "raw_value_seen": "15-Mar-2027",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Expiration Date: 15-Mar-2027",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "completion_date": {
+      "field_name": "completion_date",
+      "value": "2025-03-16",
+      "raw_value_seen": "16-Mar-2025",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Completion Date: 16-Mar-2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "quantity_produced": {
+      "field_name": "quantity_produced",
+      "value": "1000",
+      "raw_value_seen": "1000",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Quantity Produced: 1000",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "unit_of_measure": {
+      "field_name": "unit_of_measure",
+      "value": "vials",
+      "raw_value_seen": "vials",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Unit Of Measure: vials",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "customer_name": {
+      "field_name": "customer_name",
+      "value": "Acme Diagnostics",
+      "raw_value_seen": "Acme Diagnostics",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Customer Name: Acme Diagnostics",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "po_number_reference": {
+      "field_name": "po_number_reference",
+      "value": "PO-987654",
+      "raw_value_seen": "PO-987654",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Po Number Reference: PO-987654",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "qc_approver": {
+      "field_name": "qc_approver",
+      "value": "M. Reeves",
+      "raw_value_seen": "M. Reeves",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Qc Approver: M. Reeves",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    },
+    "coc_issue_date": {
+      "field_name": "coc_issue_date",
+      "value": "2025-03-17",
+      "raw_value_seen": "17-Mar-2025",
+      "confidence": 0.95,
+      "citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Coc Issue Date: 17-Mar-2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      }
+    }
+  },
+  "extraction_notes": "synthetic — clean match"
+}

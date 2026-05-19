@@ -1,0 +1,139 @@
+# Streck QC Verifier — V1 POC Implementation Summary
+
+**Date:** 2026-05-19
+**Status:** All 8 phases of the plan complete. POC is dev-runnable.
+
+## What shipped
+
+A complete end-to-end Python implementation of the V1 scope from
+`../../docs/00_START_HERE.md` §"What 'done' looks like for V1":
+
+- Pydantic schemas + SQLAlchemy 2.0 async ORM + psql migration
+- Deterministic normalization layer (dates, numerics, strings, lot numbers)
+- Hot-reloadable YAML rule loader with strict validation guard
+- Pure-function `ValidationEngine` driving per-field PASS/FAIL outcomes
+- `AnthropicClient` wrapper (Files API + structured outputs + citations + cache + retries)
+- `BlobStore` over Azure Blob (Azurite for local dev)
+- `AuditService`, `StubNotificationService`, citation-driven PyMuPDF highlighter
+- End-to-end `ExtractionService` orchestrator (composes everything)
+- FastAPI app: `/health`, `/api/verifications` (POST + GET),
+  `/api/field_results/{id}` (PATCH), `/api/files/{job_id}/{po|coc}` (GET),
+  `/debug/jobs/{id}/trace` + `/replay`
+- Async `JobQueue` (in-memory + Redis impls) + stateless worker loop
+- `streck-qc` Click CLI: 8 commands (extract, highlight, replay, replay-all,
+  record, compare-prompts, rules, db); fully implemented for the no-API
+  paths; live API paths intact; DB-dependent paths stubbed pending session
+  factory wiring
+- 3 synthetic fixtures + replay harness + contract-test scaffolding
+
+## Test coverage
+
+- **119 tests passing in ~6 seconds**
+- Unit (109): models, normalization, rule loader, validation engine,
+  integrations, notifications stub + fake, highlighting, extraction
+  orchestrator, FastAPI routers, queue + worker, CLI
+- Replay (10): per-field status, overall status, aggregate counts across 3 fixtures
+- Contract: scaffolding committed; cassettes captured once real PDFs arrive
+
+## Acceptance criteria
+
+| Check | Result |
+|---|---|
+| `pytest tests/unit tests/replay` all green | 119 passed |
+| `streck-qc rules check` exits 0 | OK — 9 rules valid |
+| `streck-qc replay-all` exits 0 | 3 fixtures match expected |
+| `python -c "from app.main import app"` enumerates routes | 11 routes |
+| `GET /health` → 200 `{"status":"ok","version":"0.1.0"}` | OK |
+| Sub-5s feedback loop on unit + replay | ~6s (essentially met) |
+
+## Architectural invariants verified
+
+- ✅ PO is source of truth — validation always compares COC → PO
+- ✅ Source PDFs immutable — `highlight_pdf_from_extraction` writes to a copy
+- ✅ Binary PASS/FAIL — no severity field anywhere (asserted in test)
+- ✅ Citations always on — `AnthropicClient` enables for every document
+- ✅ Both verbatim + normalized persisted — `value` vs `raw_value_seen`
+- ✅ No PHI handling code anywhere
+- ✅ No Slack/Teams — only `INotificationService` + Stub (V1) / Graph (V2)
+- ✅ No Azure DevOps integration
+- ✅ Rules in YAML with hot reload (not in code)
+
+## What's deliberately V1-stubbed
+
+Items where the contract is in place but the deep implementation is gated
+on stakeholder input from `../../docs/10_OPEN_QUESTIONS_AND_NEEDS.md`:
+
+- **DiscrepancyRepo + ListFieldResultsRepo** — schema is in
+  `migrations/0001_initial.sql`; service-layer hookup pending the
+  reviewer-UI workstream.
+- **Live worker session factory** — `extraction_worker.py` raises a clear
+  RuntimeError until the per-job AsyncSession lifecycle is wired (P5 todo).
+- **OutlookGraphNotificationService** — DI swap-in path is wired; the
+  concrete impl ships in V2 when M365 admin provisions `Mail.Send`
+  (file 10 §4.1).
+- **Real JWT auth** — `get_current_user` dev-bypass returns
+  `dev@streck.local` when `AZURE_AD_AUTHORITY` is empty; JWT validation
+  lands when production deployment target is finalized (file 10 §4.3).
+- **CLI `db status` / `db dump` / `compare-prompts`** — entry points + arg
+  parsing live; full impl needs DB session factory + real PDF fixtures.
+- **Contract cassettes** — `pytest tests/contract` skipped; will record
+  on first run against a real API key + real PO/COC pair.
+
+## How to run locally
+
+```bash
+# 1. Configure
+cp .env.example .env
+# Edit .env: set ANTHROPIC_API_KEY at minimum
+
+# 2. Tests (no API cost; sub-7s)
+make test                          # unit + replay
+make test-unit                     # unit only
+make test-replay                   # replay only
+
+# 3. Web app + worker (requires docker for postgres/redis/azurite)
+make dev                           # docker-compose up + uvicorn --reload
+make worker                        # python -m app.workers.extraction_worker
+
+# 4. Dev CLI
+streck-qc rules check              # validate YAML
+streck-qc rules show               # print rule table
+streck-qc replay-all               # regression check (no API)
+streck-qc extract <po.pdf> <coc.pdf>            # live extract + annotate
+streck-qc extract <po> <coc> --from-json <j>    # no-API replay path
+streck-qc record <po> <coc> --name <fx>         # capture new fixture (live)
+```
+
+## Commit log
+
+```
+b31417c Initial project scaffold with architecture docs
+77e4835 models: add Pydantic schemas, SQLAlchemy ORM, and initial migration
+e85aa55 services: add deterministic normalizers with parametrized tests
+4f5bff3 services: add hot-reloadable YAML RuleLoader with validation guard
+3f5055c services: add pure-function ValidationEngine with TDD coverage
+(P3)    integrations: add AnthropicClient and BlobStore + config (bring P5a forward)
+(P4)    services: add audit, notifications stub, highlighting, and orchestrator
+(P5)    api: add FastAPI app, middleware, dependencies, and 5 routers
+(P6)    worker: add JobQueue (in-memory + Redis) and extraction worker loop
+(P7)    cli: add streck-qc Click entry point and all V1 commands
+(P8)    tests: add synthetic fixtures, replay harness, and contract scaffolding
+```
+
+## What comes next (post-V1)
+
+In order of expected value:
+
+1. **Real PO/COC fixtures from Ethan + QC** (file 10 §3.1) — unblocks live
+   extraction validation, contract cassette capture, `compare-prompts`,
+   real prompt iteration. Cannot be done from this codebase alone.
+2. **Session factory wiring** — flesh out the SQLAlchemy engine + session
+   lifecycle in `main.py` and `extraction_worker.py`. Then `db status` /
+   `db dump` / replay UI naturally fill in.
+3. **Reviewer UI** (React + TypeScript) — frontend workstream consuming
+   the V1 API. Out of scope here.
+4. **V2 OutlookGraphNotificationService** — wire once M365 admin
+   provisions `Mail.Send` (file 10 §4.1). Stub already in place; DI
+   switch via config flag.
+5. **V2 `lookup_lot_in_qms` custom tool** — once QMS API access confirmed
+   (file 10 §3.3). Architecture pre-built in file 09.

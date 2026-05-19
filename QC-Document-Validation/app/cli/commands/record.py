@@ -32,7 +32,7 @@ def cmd(po_path: Path, coc_path: Path, name: str, fixtures_dir: Path) -> None:
     """Capture a new fixture from a live extraction."""
     fixture_dir = fixtures_dir / name
     if fixture_dir.exists():
-        console.print(f"[red]✗[/red] Fixture {fixture_dir} already exists; pick a new name.")
+        console.print(f"[red][FAIL][/red] Fixture {fixture_dir} already exists; pick a new name.")
         raise click.exceptions.Exit(code=1)
     fixture_dir.mkdir(parents=True)
     asyncio.run(_run(po_path, coc_path, fixture_dir))
@@ -76,4 +76,4 @@ async def _run(po_path: Path, coc_path: Path, fixture_dir: Path) -> None:
         client.delete_file(po_id), client.delete_file(coc_id), return_exceptions=True
     )
 
-    console.print(f"[green]✓[/green] Fixture saved: {fixture_dir}/")
+    console.print(f"[green][OK][/green] Fixture saved: {fixture_dir}/")

@@ -1,0 +1,236 @@
+{
+  "job_id": "03_synthetic_real_mismatch",
+  "overall_status": "FAIL",
+  "field_results": [
+    {
+      "field_name": "lot_number",
+      "status": "PASS",
+      "po_value": "12345-A",
+      "coc_value": "12345-A",
+      "po_raw_value": "12345-A",
+      "coc_raw_value": "12345-A",
+      "comparison_type": "exact",
+      "explanation": "lot_number matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Lot Number: 12345-A",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Lot Number: 12345-A",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "product_code",
+      "status": "PASS",
+      "po_value": "ABC-100",
+      "coc_value": "ABC-100",
+      "po_raw_value": "ABC-100",
+      "coc_raw_value": "ABC-100",
+      "comparison_type": "exact",
+      "explanation": "product_code matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Product Code: ABC-100",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Product Code: ABC-100",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "product_name",
+      "status": "PASS",
+      "po_value": "CBC-XL Hematology Control",
+      "coc_value": "CBC-XL Hematology Control",
+      "po_raw_value": "CBC-XL Hematology Control",
+      "coc_raw_value": "CBC-XL Hematology Control",
+      "comparison_type": "semantic",
+      "explanation": "product_name matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Product Name: CBC-XL Hematology Control",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Product Name: CBC-XL Hematology Control",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "manufacture_date",
+      "status": "PASS",
+      "po_value": "2025-03-15",
+      "coc_value": "2025-03-15",
+      "po_raw_value": "03/15/2025",
+      "coc_raw_value": "15-Mar-2025",
+      "comparison_type": "date",
+      "explanation": "manufacture_date matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Manufacture Date: 03/15/2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Manufacture Date: 15-Mar-2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "expiration_date",
+      "status": "FAIL",
+      "po_value": "2027-03-15",
+      "coc_value": "2027-03-25",
+      "po_raw_value": "03/15/2027",
+      "coc_raw_value": "25-Mar-2027",
+      "comparison_type": "date",
+      "explanation": "expiration_date differs after normalization: PO='2027-03-15' (raw '03/15/2027') vs COC='2027-03-25' (raw '25-Mar-2027')",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Expiration Date: 03/15/2027",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Expiration Date: 25-Mar-2027",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "completion_date",
+      "status": "PASS",
+      "po_value": "2025-03-16",
+      "coc_value": "2025-03-16",
+      "po_raw_value": "03/16/2025",
+      "coc_raw_value": "16-Mar-2025",
+      "comparison_type": "date",
+      "explanation": "completion_date matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Completion Date: 03/16/2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Completion Date: 16-Mar-2025",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "quantity_produced",
+      "status": "PASS",
+      "po_value": "1000",
+      "coc_value": "1000",
+      "po_raw_value": "1,000",
+      "coc_raw_value": "1000",
+      "comparison_type": "numeric",
+      "explanation": "quantity_produced matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Quantity Produced: 1,000",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Quantity Produced: 1000",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "unit_of_measure",
+      "status": "PASS",
+      "po_value": "vials",
+      "coc_value": "vials",
+      "po_raw_value": "vials",
+      "coc_raw_value": "vials",
+      "comparison_type": "exact",
+      "explanation": "unit_of_measure matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Unit Of Measure: vials",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Unit Of Measure: vials",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    },
+    {
+      "field_name": "po_number",
+      "status": "PASS",
+      "po_value": "PO-987654",
+      "coc_value": "PO-987654",
+      "po_raw_value": "PO-987654",
+      "coc_raw_value": "PO-987654",
+      "comparison_type": "prefix",
+      "explanation": "po_number matches",
+      "po_citation": {
+        "document_type": "production_order",
+        "page_number": 1,
+        "cited_text": "Po Number: PO-987654",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "coc_citation": {
+        "document_type": "coc",
+        "page_number": 1,
+        "cited_text": "Po Number Reference: PO-987654",
+        "quote_start_char": null,
+        "quote_end_char": null
+      },
+      "low_confidence_flag": false
+    }
+  ],
+  "fields_checked": 9,
+  "fields_passed": 8,
+  "fields_failed": 1,
+  "fields_with_low_confidence": 0,
+  "validated_at": "2026-05-19T07:07:57.259299Z"
+}

@@ -32,7 +32,7 @@ def cmd(raw_response: str, rules: str, out: str) -> None:
     out_path = Path(out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
-    console.print(f"[green]✓[/green] {report.overall_status.value} — wrote {out}")
+    console.print(f"[green][OK][/green] {report.overall_status.value} — wrote {out}")
     failed = [r.field_name for r in report.field_results if r.status.value == "FAIL"]
     if failed:
         console.print(f"[red]Failed fields:[/red] {', '.join(failed)}")
