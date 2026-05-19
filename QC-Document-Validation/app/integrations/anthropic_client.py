@@ -245,3 +245,23 @@ class AnthropicClient:
             # The full validator string (multi-line) lives on the exception.
             "validator_repr": str(exc),
         }
+
+    # ============================================================
+    # Files cleanup support (P2.D.4)
+    # ============================================================
+
+    async def list_files(self) -> list:
+        """List all live Files API uploads for the configured API key.
+
+        Returns SDK file objects; caller filters by age/owner/etc. Used by
+        the periodic file-cleanup worker as a safety net behind
+        Anthropic's own 24h auto-expiry and the best-effort
+        post-job delete in ``ExtractionService``.
+        """
+        def _list() -> Any:
+            return self.client.beta.files.list(betas=self.BETAS)
+
+        result = await asyncio.to_thread(_list)
+        files = list(result.data) if hasattr(result, "data") else list(result)
+        log.info("files_listed", count=len(files))
+        return files
