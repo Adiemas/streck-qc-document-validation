@@ -1,0 +1,95 @@
+"""FastAPI entry point for the Streck QC Verifier.
+
+Run locally with:
+    uvicorn app.main:app --reload --port 8000
+
+The lifespan hook wires up integrations, services, and the rule loader.
+Tests typically use `TestClient(app)` with `app.dependency_overrides` to
+substitute fakes.
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+import structlog
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import settings
+from app.middleware.context import JobContextMiddleware, configure_logging
+from app.routers import debug, field_results, files, uploads, verifications
+
+configure_logging()
+log = structlog.get_logger()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup / shutdown hooks."""
+    log.info("app_starting", env=settings.environment)
+    # Lazy imports — keep module import cheap for tests that don't need them
+    from app.integrations.anthropic_client import AnthropicClient
+    from app.integrations.blob_storage import BlobStore
+    from app.services.notifications import StubNotificationService
+    from app.services.rule_loader import RuleLoader
+    from app.services.validation import ValidationEngine
+
+    try:
+        app.state.rule_loader = RuleLoader("config/validation_rules.yaml", watch=True)
+        app.state.validator = ValidationEngine(app.state.rule_loader)
+        app.state.anthropic = AnthropicClient()
+        app.state.blob = BlobStore.from_connection_string(settings.azure_storage_conn)
+        app.state.notifications = StubNotificationService()
+        # Queue is wired in P6 (RedisJobQueue); placeholder here so routes
+        # that depend on `get_job_queue` get a clear error rather than
+        # AttributeError.
+        app.state.queue = None
+        log.info("app_ready")
+    except Exception as exc:
+        log.error("app_startup_failed", error=str(exc))
+        raise
+
+    yield
+
+    log.info("app_stopping")
+    rule_loader = getattr(app.state, "rule_loader", None)
+    if rule_loader is not None:
+        rule_loader.stop()
+    blob = getattr(app.state, "blob", None)
+    if blob is not None:
+        await blob.close()
+
+
+app = FastAPI(
+    title="Streck QC Verifier",
+    description="Internal Streck app for verifying Certification of Compliance against Production Order.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["*"],
+    allow_credentials=True,
+)
+
+# Per-request context for structured logging
+app.add_middleware(JobContextMiddleware)
+
+# Routes
+app.include_router(uploads.router)
+app.include_router(verifications.router)
+app.include_router(field_results.router)
+app.include_router(files.router)
+
+# Debug router only in non-production
+if settings.environment != "production":
+    app.include_router(debug.router)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "version": "0.1.0"}
