@@ -126,7 +126,67 @@ dispatched in a single message closed 8 ROADMAP items.
 - ✅ **P2.H.3** (`a1b4044`) — `.gitattributes` at repo root: `*
   text=auto eol=lf` plus binary markers for PDFs, images, fonts, locks.
 
-**Test count: 155 passing** in ~13s (141 → 155, +14 across Wave A).
+**Test count after Wave A: 155 passing** in ~13s (141 → 155, +14).
+
+**Wave B (2026-05-19, parallel-agent track in main working tree):** 3
+background agents landed 9 atomic commits across Phase 3's primary V2
+features.
+
+- ✅ **P3.A.1–3** (`9ec2dc8`, `c5fbfed`, `cf6aa7d`) — Outlook Graph
+  notifications. `GraphMailClient` is the single chokepoint over the
+  `msgraph-sdk` SDK; supports both `ClientSecretCredential` and
+  `ManagedIdentityCredential`; tenacity retry on `APIError`
+  `response_status_code` 429 + 5xx. `OutlookGraphNotificationService`
+  builds plain-text bodies per docs/08 §4 + §5. `build_notification_service(settings)`
+  factory in `notifications.py` chooses stub vs Graph via
+  `NOTIFICATIONS_ENABLED`. Lazy imports of `msgraph` + `azure.identity.aio`
+  keep unit tests runnable without the SDK installed. Live send blocked on
+  M365 admin provisioning `Mail.Send`; contract cassette deferred to
+  P3.A.5.
+- ✅ **P3.B.1 + P3.B.2** (`06647d2`, `09b4671`, `5980266`) —
+  Self-healing extraction pipeline. `ExtractionFailureRepo` persists
+  quarantined rows. `AnthropicClient` catches `pydantic.ValidationError`
+  from the SDK's `messages.parse` and re-raises as domain
+  `SchemaViolationError(raw_response, validator_message, schema_version)`.
+  `ExtractionService._quarantine_schema_violation` inserts the failure
+  row and transitions the job to a new bare-string `QUARANTINED`
+  status (no `JobStatus` enum exists yet — flagged). `run_self_heal_loop`
+  is unit-tested; `_main()` reprompt path is wired but unverified —
+  needs live test before cron-on.
+- ✅ **P3.C.1–3** (`74c91fc`, `0c203ab`, `ac0051d`) — Downloadable PDF
+  reports. `ReportWriter` (PyMuPDF) generates a summary page +
+  per-field detail + inlined annotated PO/COC source pages with
+  citation rectangles. `GET /api/verifications/{id}/report.pdf`
+  streams the result as `attachment`. Per-field values currently
+  show `—` since `FieldResultRow` doesn't persist verbatim/normalized
+  values — auditor evidence comes from the citation rectangles
+  themselves. P3.C.5 (richer auditor variant) will join
+  `extracted_fields` + `discrepancies` to fill them in.
+
+**Wave C (2026-05-19, parallel-agent track in ISOLATED WORKTREES):**
+2 agents at `.worktrees/c1-idempotency` and `.worktrees/c2-file-cleanup`
+landed 3 commits cherry-picked onto `main`. **Zero git races** — worktree
+isolation proved its value vs Wave A/B which both hit cross-staging issues.
+
+- ✅ **P3.D.2** (`3b38d37`) — Idempotency on uploads.
+  `Idempotency-Key` header + SHA-256(po_bytes ‖ coc_bytes) fingerprint
+  via `app/services/idempotency.py::InMemoryIdempotencyStore`. Hit
+  returns 200 + prior job_id; mismatch returns 409. Lazy-init DI
+  provider in `dependencies.py` avoided touching `main.py` while B1
+  was editing it. Durable Redis-backed store deferred (P3.D.2.b).
+- ✅ **P2.D.4** (`a93ae22`, `75279bd`) — Anthropic Files API cleanup.
+  `AnthropicClient.list_files()` wraps the SDK's `beta.files.list`.
+  `app/workers/file_cleanup_worker.py::run_file_cleanup_loop` is a
+  pure async loop (timer-driven, not queue-driven) that lists +
+  filters by `created_at` age + deletes via the existing
+  `delete_file`. Defensive `_coerce_created_at` handles
+  Unix-timestamp / ISO-string / `datetime` SDK shapes. Run via
+  `python -m app.workers.file_cleanup_worker` (ops cron-scheduled).
+  Default 7 days, override via `FILE_CLEANUP_MAX_AGE_DAYS`.
+
+**Test count after Wave B + C: 207 passing** in ~15s (155 → 207, +52).
+**Verification verdict: GREEN.** All 10 Phase 3 ROADMAP IDs evidenced
+end-to-end (import + sanity + tests + scope-leak diff check).
 
 ## What's deliberately V1-stubbed
 

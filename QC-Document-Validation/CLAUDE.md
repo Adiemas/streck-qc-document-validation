@@ -56,7 +56,7 @@ make worker                     # python -m app.workers.extraction_worker
 
 ## Status (as of 2026-05-19)
 
-V1 POC + Phase 2 Sprints 1, 2 + Wave A merged to `main`.
+V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C merged to `main`.
 
 **What now works end-to-end against fakes:**
 - FastAPI lifespan wires async SQLAlchemy engine + sessionmaker
@@ -81,6 +81,25 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A merged to `main`.
 - CI: GitHub Actions on Python 3.11 + 3.12 matrix; unit+replay is the
   hard gate, `coverage.xml` uploaded as artifact (P2.H.1); repo-root
   `.gitattributes` enforces LF + binary handling (P2.H.3)
+- Outlook Graph notifications: `GraphMailClient` chokepoint +
+  `OutlookGraphNotificationService` (P3.A.1); `build_notification_service`
+  swaps stub ↔ Graph via `NOTIFICATIONS_ENABLED` (P3.A.2); plain-text
+  bodies per docs/08 §4 + §5 (P3.A.3). Lazy SDK imports; live send
+  blocked on M365 admin's Mail.Send permission.
+- Self-healing extraction: `ExtractionFailureRepo` quarantines
+  `pydantic.ValidationError`-class failures via domain
+  `SchemaViolationError` (P3.B.1); `self_heal_worker` retries
+  quarantined rows with the validator error appended to the prompt
+  (P3.B.2). New bare-string `QUARANTINED` job status.
+- Downloadable PDF reports: `ReportWriter` (PyMuPDF) generates
+  summary + per-field + annotated PO/COC source views (P3.C.1, P3.C.2);
+  `GET /api/verifications/{id}/report.pdf` streams the result (P3.C.3).
+- Idempotency on uploads: `Idempotency-Key` header + SHA-256 content
+  fingerprint via `InMemoryIdempotencyStore` — 200 on duplicate, 409 on
+  key-reuse with different content (P3.D.2).
+- Anthropic Files cleanup: `AnthropicClient.list_files()` +
+  `file_cleanup_worker` periodic loop; `FILE_CLEANUP_MAX_AGE_DAYS`
+  (default 7) (P2.D.4). Run via `python -m app.workers.file_cleanup_worker`.
 - Integration test scaffolding: live Anthropic (P2.C.1, opt-in via
   `-m live`) + Azurite (P2.C.2, testcontainers) + Postgres repo
   round-trips (P2.A.8, testcontainers).
@@ -91,6 +110,22 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A merged to `main`.
 - CLI completion against real DB (P2.F)
 - React frontend (P2.G) — independent workstream
 - Remaining CI infra: snapshot-drift PR bot (P2.H.2), lint+mypy gates
-  (P2.H.4), coverage gate (P2.H.5)
+  (P2.H.4 — currently 252 ruff errors, treated as `continue-on-error`),
+  coverage gate (P2.H.5)
 
-**Test count: 155 passing** in ~13s. See `.planning/ROADMAP.md` for the full list.
+**Open Phase 3 work:**
+- P3.A.4–7: Graph cassette recording, live smoke test, throttle/retry
+  observability — gated on M365 admin
+- P3.B.3: Triage UI for quarantined extractions (frontend)
+- P3.B.4: "Fixture-worthy" promotion flow
+- P3.B.5: Schema-violation rate metrics
+- P3.C.4: Frontend "Download report" button
+- P3.C.5: Auditor-friendly report variant (join `extracted_fields` +
+  `discrepancies` for richer per-field values)
+- P3.D.1: Rate-limit middleware
+- P3.D.3: Per-job webhook (alt to email)
+- P3.D.4: Prometheus `/metrics` endpoint
+- P2.D.3: Retry-on-transient-error counter (`retry_count` enforcement
+  + DLQ on overflow)
+
+**Test count: 207 passing** in ~15s. See `.planning/ROADMAP.md` for the full list.

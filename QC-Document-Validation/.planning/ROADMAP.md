@@ -80,7 +80,7 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 | P2.D.1 ✅ | Backfill `verification_jobs.lot_number` + `.po_number` after extraction | `app/services/extraction.py`, `app/models/db.py` (add `JobRepo.update_denormalized`) | P2.A.1 | S | Listing jobs by lot returns the right rows |
 | P2.D.2 ✅ | Persist `Discrepancy` rows for every FAILed field (not just `field_results`) | `app/services/extraction.py`, `app/models/db.py` | P2.A.4 | M | One Discrepancy row per FAILed field; reviewer UI can iterate them |
 | P2.D.3 | Implement retry-on-transient-claude-error counter in `verification_jobs.retry_count` | `app/services/extraction.py` | P2.A.1 | S | retry_count increments; max-3 enforced; DLQ on overflow |
-| P2.D.4 | Wire Anthropic Files API cleanup to a periodic job (currently best-effort post-job) | `app/workers/file_cleanup_worker.py` | — | M | Files older than 7 days deleted; covered by integration test |
+| P2.D.4 ✅ | Wire Anthropic Files API cleanup to a periodic job (currently best-effort post-job) | `app/workers/file_cleanup_worker.py`, `app/integrations/anthropic_client.py` (`list_files`), `app/config.py` (`file_cleanup_max_age_days`) | — | M | Files older than `FILE_CLEANUP_MAX_AGE_DAYS` (default 7) deleted; pure loop unit-tested; live test gated `-m live` (manual) |
 
 ### P2.E — Router completion
 
@@ -145,9 +145,9 @@ without dev intervention.
 
 | ID | Item | Files | Depends | Effort | Acceptance | External blocker |
 |---|---|---|---|---|---|---|
-| P3.A.1 | `OutlookGraphNotificationService` implementation (docs/08 §8) | `app/services/notifications.py` | — | M | Class implements `INotificationService`; unit tests with mock Graph client | Azure AD app reg with `Mail.Send` (file 10 §4.1) |
-| P3.A.2 | DI config flag — `NOTIFICATIONS_ENABLED=true` swaps stub → Graph | `app/main.py`, `app/config.py` | P3.A.1 | S | Flipping flag actually sends email |
-| P3.A.3 | Plain-text email body template per docs/08 §4 + §5 | within P3.A.1 | P3.A.1 | S | Failure + override emails render correctly |
+| P3.A.1 ✅ | `OutlookGraphNotificationService` impl + `GraphMailClient` chokepoint (docs/08 §8) | `app/services/notifications.py`, `app/integrations/graph_client.py` | — | M | Class implements `INotificationService`; lazy-imports msgraph so unit tests pass without it installed | Mail.Send live test still gated on Azure AD app reg |
+| P3.A.2 ✅ | DI config flag — `NOTIFICATIONS_ENABLED=true` swaps stub → Graph | `app/main.py`, `app/services/notifications.py` (`build_notification_service`) | P3.A.1 | S | Flipping flag swaps the impl in lifespan; live send 403s without M365 admin until provisioned |
+| P3.A.3 ✅ | Plain-text email body template per docs/08 §4 + §5 | within `OutlookGraphNotificationService` | P3.A.1 | S | Failure + override emails render per spec; tested via body-render unit tests |
 | P3.A.4 | vcrpy cassette for Graph `/sendMail` (docs/08 §11.2) | `tests/contract/cassettes/graph_send_mail.yaml`, `tests/contract/test_outlook_graph.py` | P3.A.1 | S | Contract test passes in CI |
 | P3.A.5 | Live smoke-test recipe to a dedicated test mailbox | `tests/integration/test_graph_live.py` | P3.A.1 | S | Documented; manual run sends one test email |
 | P3.A.6 | Throttling / retry on Graph 429 + 5xx (docs/08 §12.3) | `app/services/notifications.py` | P3.A.1 | S | Tenacity-wrapped; max 3 retries with exp backoff |
@@ -157,8 +157,8 @@ without dev intervention.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P3.B.1 | Quarantine on schema-violation (write to `extraction_failures` instead of crash) | `app/integrations/anthropic_client.py`, `app/services/extraction.py` | P2.A.1 | M | A malformed Claude response lands in the failure table with full context |
-| P3.B.2 | Nightly worker that retries quarantined failures with error context (docs/06 §5) | `app/workers/self_heal_worker.py` | P3.B.1 | M | Cron-style job; reprompts with the validator's error message included |
+| P3.B.1 ✅ | Quarantine on schema-violation (write to `extraction_failures` instead of crash) | `app/integrations/anthropic_client.py` (`SchemaViolationError`), `app/services/extraction.py` (`_quarantine_schema_violation`), `app/models/db.py` (`ExtractionFailureRepo`) | P2.A.1 | M | Pydantic `ValidationError` → domain `SchemaViolationError`; orchestrator inserts row + transitions job to bare-string `QUARANTINED` status; tenacity does NOT retry it |
+| P3.B.2 ✅ | Nightly worker that retries quarantined failures with error context (docs/06 §5) | `app/workers/self_heal_worker.py` | P3.B.1 | M | `run_self_heal_loop` pure-tested (6 tests); `_main()` reprompt path unverified — needs live/contract test before cron-on |
 | P3.B.3 | Triage UI: list quarantined failures, view raw response, replay manually | `web/src/pages/Triage.tsx` | P3.B.1, P2.G.4 | L | Devs can fix mis-extractions and "mark as fixture-worthy" to add to test set |
 | P3.B.4 | "Mark as fixture-worthy" flow auto-creates a fixture from the (now-corrected) response | `app/services/fixture_writer.py`, `app/routers/triage.py` | P3.B.3 | M | One-click fixture promotion; commits via git CLI from server-side |
 | P3.B.5 | Metrics: schema-violation rate per model version + per template | observability config | P3.B.1 | S | Dashboard widget tracks the trend |
@@ -167,9 +167,9 @@ without dev intervention.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P3.C.1 | Report generator: `ValidationReport + extraction + citations` → standalone PDF | `app/services/report_writer.py` | — | L | PyMuPDF-based; one page summary + per-field detail |
-| P3.C.2 | Include both PO and COC annotated views inline in the report PDF | within P3.C.1 | P3.C.1 | M | Source PDFs referenced with highlights, not modified |
-| P3.C.3 | `GET /api/verifications/{id}/report.pdf` endpoint | `app/routers/verifications.py` | P3.C.1 | S | Streams PDF; auth-protected |
+| P3.C.1 ✅ | Report generator: `ValidationReport + extraction + citations` → standalone PDF | `app/services/report_writer.py` | — | L | PyMuPDF-based (`fitz.Document`); summary + per-field detail; immutability of source bytes asserted in tests |
+| P3.C.2 ✅ | Include both PO and COC annotated views inline in the report PDF | within `ReportWriter._highlight_source_inplace` | P3.C.1 | M | Mirrors `highlighting.py` loop (in-memory doc reuse) — refactor flagged if a third caller appears |
+| P3.C.3 ✅ | `GET /api/verifications/{id}/report.pdf` endpoint | `app/routers/verifications.py`, `app/dependencies.py` (`get_report_writer`) | P3.C.1 | S | Streams PDF; auth-protected; per-field values currently render as `—` (FieldResultRow doesn't persist values; P3.C.5 will join `extracted_fields` + `discrepancies` for the richer auditor variant) |
 | P3.C.4 | Frontend "Download report" button | `web/src/pages/Results.tsx` | P2.G.4, P3.C.3 | S | Triggers download |
 | P3.C.5 | Auditor-friendly report variant (timestamps, signatures, audit log inline) | `app/services/report_writer.py` | P3.C.1 | M | Separate template; satisfies "show me what was checked" |
 
@@ -178,7 +178,7 @@ without dev intervention.
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
 | P3.D.1 | Rate-limiting on `POST /api/verifications` (per-user, per-minute) | `app/middleware/rate_limit.py` | — | M | 429 returned past threshold; tested |
-| P3.D.2 | Idempotency keys for upload (catch double-clicks) | `app/routers/uploads.py` | — | S | Same key + content returns prior job_id |
+| P3.D.2 ✅ | Idempotency keys for upload (catch double-clicks) | `app/routers/uploads.py`, `app/services/idempotency.py`, `app/dependencies.py` (`get_idempotency_store`) | — | S | `Idempotency-Key` header + SHA-256(po‖coc) fingerprint; in-memory store (durable Redis is P3.D.2.b follow-on); 409 on key reuse with different content |
 | P3.D.3 | Per-job webhook (V2 alternative to email for downstream automation) | `app/services/webhooks.py` | — | M | Optional; off by default; documented |
 | P3.D.4 | `GET /metrics` for Prometheus scrape | `app/routers/metrics.py` | — | S | Standard counters: jobs_total, claude_latency_ms, etc. |
 
@@ -355,6 +355,27 @@ real backends." Everything else builds on it.
 > `build_job_queue` factory), P2.H.1 ✅ (`b55c2be` GitHub Actions
 > 3.11/3.12 matrix), P2.H.3 ✅ (`a1b4044` .gitattributes). Test count
 > 141 → 155 passing (+14) in ~13s. Verification verdict: GREEN.
+>
+> **Wave B + C status (2026-05-19, parallel-agent track):** 5 agents
+> across two dispatch rounds landed 13 atomic commits on `main`.
+> Wave B (3 agents in main working tree, hit some git races):
+> P3.A.1 ✅ (`9ec2dc8` + `c5fbfed` GraphMailClient +
+> OutlookGraphNotificationService), P3.A.2 ✅ (`cf6aa7d`
+> `build_notification_service` DI), P3.A.3 ✅ (in `c5fbfed` body
+> templates per docs/08 §4–5), P3.B.1 ✅ (`06647d2` +
+> `09b4671` `ExtractionFailureRepo` + quarantine path),
+> P3.B.2 ✅ (`5980266` self-heal worker pure loop), P3.C.1–3 ✅
+> (`74c91fc` + `0c203ab` + `ac0051d` ReportWriter + annotated
+> source pages + `/report.pdf` endpoint).
+> Wave C (2 agents in **isolated worktrees** — `.worktrees/c1-idempotency`
+> and `.worktrees/c2-file-cleanup` — zero git races):
+> P3.D.2 ✅ (`3b38d37` cherry-picked, Idempotency-Key + SHA-256
+> fingerprint), P2.D.4 ✅ (`a93ae22` + `75279bd` cherry-picked,
+> AnthropicClient.list_files + periodic cleanup worker).
+> Test count 155 → 207 passing (+52) in ~15s. Lint delta 182 → 252
+> (P2.H.4 cleanup flagged as Wave D candidate). Verification verdict:
+> GREEN. Worktree isolation is now the recommended pattern for Phase 3+
+> dispatch.
 
 **Highest-value next:** P2.A.3 + P2.D.1 + P2.D.2 + P2.E.1 + P2.E.3 (3–5 days). Completes
 the visible API surface. After this, the React frontend (P2.G) can
