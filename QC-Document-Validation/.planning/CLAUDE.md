@@ -1,12 +1,14 @@
 # CLAUDE.md — Planning artifacts
 
-Three documents, each serving a different time horizon:
+Five documents, each serving a different time horizon or audience:
 
 | Doc | Time horizon | Use when |
 |---|---|---|
 | **IMPLEMENTATION_PLAN.md** | Past — V1 (P0–P8) | Understanding why V1 looks the way it does. **Historical; do not edit.** |
 | **POC_SUMMARY.md** | Present — what's done, what's bugged | Onboarding; status updates; distinguishing "shipped" from "wired but stubbed" |
 | **ROADMAP.md** | Future — P2 → P5, ~105 items | **The active work plan.** Start here for any "what next?" question |
+| **NEXT_SESSION_PROMPT.md** | Hand-off | Copy-paste briefing for the next Claude Code session: dispatch pattern, what's done at HEAD, recommended wave plan |
+| **MANUAL_USAGE.md** | Operator handoff | curl examples per route, CLI command-surface table, quickstart recipe, ops runbook fragments. Maintained as the public-facing "how do I run this thing" doc |
 
 ## Document responsibilities
 

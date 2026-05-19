@@ -3,10 +3,16 @@
 Copy/paste the block below into a new Claude Code session opened at the
 repo root: `C:\Users\ethan\AIEngineering\streck-QC-Document-Validation\`
 
-> Generated at the end of the 2026-05-19 session that closed Waves D, E,
-> and F. HEAD on `main` is `fe05f79` (last Wave F lint commit; docs-sync
-> at session end will roll forward by one commit). 255 tests passing in
-> ~14s. Ruff: 0 errors. Verification verdict: GREEN.
+> Refreshed at the end of the 2026-05-19 session that closed Waves D, E,
+> F, **and the Wave G read-only verification audit**. 255 tests passing
+> in ~14s. Ruff: 0 errors. Routes: 15 registered. Idempotency, rate
+> limit, `/metrics`, debug-trace/replay, review-queue, reissue,
+> downloadable-report, self-heal, Files-cleanup, Graph notification —
+> all spec-conformant. Mypy strict has 88 errors (mostly missing
+> annotations on FastAPI router signatures + msgraph stub gaps) — known
+> debt, not a regression. Repo published as a public GitHub project
+> via `gh repo create` (see `git remote -v` at session start). The
+> operator handoff lives at `.planning/MANUAL_USAGE.md`.
 
 ---
 
@@ -155,8 +161,9 @@ Three skill systems are available. Invoke BEFORE using raw tools.
 
 ## What's done at HEAD (do NOT redo)
 
-`main` HEAD includes 6 waves' worth of work since `ed1442b` (Phase 2
-Sprints 1+2 merge):
+`main` HEAD includes 6 code waves (A–F) and one read-only verification
+audit (Wave G). Items shipped since `ed1442b` (Phase 2 Sprints 1+2
+merge):
 
 **Wave A:** P2.A.2 (Alembic), P2.A.5/.6/.7 (repo methods), P2.B.2 (per-job
 session), P2.B.4 (WORKER_BACKEND flag), P2.H.1 (GitHub Actions),
@@ -180,31 +187,47 @@ tests. Routes 14 → 15. Middleware 2 → 3.
 cleanup, 269 → 0 errors. 1 real F821 bug fix; everything else pure
 formatting. Tests 255 → 255 (no regressions).
 
-## What still needs work (Wave G candidates)
+**Wave G (4 parallel verification agents, read-only):** Audit-only.
+No code changes. 4 agents reproduced + verified every shipped Wave
+A–F claim: full test suite, every HTTP route via TestClient, every
+`streck-qc` CLI command, every subdirectory `CLAUDE.md` against the
+actual code. Net outcome: GREEN with 1 known YELLOW (mypy strict —
+88 errors, mostly annotation gaps). Created
+`.planning/MANUAL_USAGE.md` (622-line operator runbook: per-route
+curl examples + CLI command surface + ops fragments). Fixed 4 HIGH
+and 9 MED doc-staleness issues — most importantly the
+`JobContext → RateLimit → CORS → app` inbound middleware order
+(previously documented backwards in 4 places). After Wave G, the
+repo was published as a public GitHub project; `git remote -v` at
+session start shows the URL.
 
-### Recommended Wave G dispatch (worktree-first; pick 2-3)
+## What still needs work (Wave H candidates)
+
+### Recommended Wave H dispatch (worktree-first; pick 2-3)
 
 | Agent | Items | Files | Effort | Conflicts |
 |---|---|---|---|---|
-| G1 | P2.H.4 CI gate flip + P2.H.5 coverage gate | `.github/workflows/test.yml` | S | none |
-| G2 | P3.C.5 auditor-friendly report variant | `app/services/report_writer.py`, `app/routers/verifications.py` (new endpoint or query flag) | M | report_writer.py only |
-| G3 | P2.F.1 db status + P2.F.4 replay-from-db CLI | `app/cli/commands/db.py`, `app/cli/commands/replay.py` | S+S | none |
-| G4 | P3.B.5 schema-violation rate metrics | `app/services/extraction.py` (instrumentation), `app/services/metrics.py` (counter names) | S | extraction.py only — defer if G2 also touches it |
-| G5 | P3.D.3 per-job webhook | `app/services/webhooks.py` (new), `app/config.py` | M | config.py only |
-| G6 | P2.A.8 `testcontainers[postgres]` in pyproject | `pyproject.toml`, possibly `tests/conftest.py` | S | none |
+| H1 | P2.H.4 CI gate flip + P2.H.5 coverage gate | `.github/workflows/test.yml` | S | none |
+| H2 | P3.C.5 auditor-friendly report variant | `app/services/report_writer.py`, `app/routers/verifications.py` (new endpoint or query flag) | M | report_writer.py only |
+| H3 | P2.F.1 db status + P2.F.4 replay-from-db CLI | `app/cli/commands/db.py`, `app/cli/commands/replay.py` | S+S | none |
+| H4 | P3.B.5 schema-violation rate metrics | `app/services/extraction.py` (instrumentation), `app/services/metrics.py` (counter names) | S | extraction.py only — defer if H2 also touches it |
+| H5 | P3.D.3 per-job webhook | `app/services/webhooks.py` (new), `app/config.py` | M | config.py only |
+| H6 | P2.A.8 `testcontainers[postgres]` in pyproject | `pyproject.toml`, possibly `tests/conftest.py` | S | none |
+| H7 | Mypy strict cleanup (drive 88 → 0 across `app/`) | router signatures + `dependencies.py` + `workers/extraction_worker.py` + `main.py`; ignore msgraph.generated stubs | M | wide-scope; lint-only, no semantic changes — run as its own wave |
 
-**Suggested Wave G:** G1 + G3 + G6 in parallel worktrees. All low-risk,
-small, independent. G1 unblocks strict CI; G3 fills out the dev CLI;
-G6 makes integration tests runnable.
+**Suggested Wave H:** H1 + H3 + H6 in parallel worktrees. All low-risk,
+small, independent. H1 unblocks strict CI; H3 fills out the dev CLI;
+H6 makes integration tests runnable. Keep H7 (mypy) for its own wave
+because it touches every file under `app/`.
 
-### Larger Wave H candidates
+### Larger Wave I candidates
 
 - P3.B.4 fixture-worthy promotion flow (auto-fixture creation)
 - P3.C.5 + supporting work to enrich auditor PDF
 - UP042 `(str, Enum)` → `StrEnum` migration with serialization snapshot
   tests (3 noqa'd in Wave F)
 - `JobStatus` enum to replace bare strings — `QUARANTINED` and
-  `FAILED_PERMANENTLY` keep accumulating
+  `FAILED_PERMANENTLY` keep accumulating (backlog #13)
 
 ### Phase 3 follow-ons gated on external blockers
 
@@ -221,7 +244,7 @@ G6 makes integration tests runnable.
 ### Phase 2 closeout still open
 
 - **P2.A.8** testcontainers[postgres] in pyproject → unblocks integration
-  tests (proposed for Wave G)
+  tests (proposed for Wave H6)
 - **P2.B.3** worker integration test via docker-compose
 - **P2.C.1-3** live Anthropic smoke tests + cassette capture (paid)
 - **P2.C.4** live Redis round-trip
@@ -235,7 +258,7 @@ G6 makes integration tests runnable.
 - **#9** Highlighter refactor — `highlighting.py` is path-based but
   `ReportWriter` wanted an in-memory `fitz.Document`. Factor the loop
   if a third caller emerges.
-- **#10** P3.C.5 auditor variant — proposed for Wave G
+- **#10** P3.C.5 auditor variant — proposed for Wave H2
 - **#13** `JobStatus` enum — currently bare strings; PASSED, FAILED,
   QUARANTINED, FAILED_PERMANENTLY all in the wild
 - **#14** Live/contract test for `self_heal_worker._main()` before
@@ -300,18 +323,18 @@ features.
 2. Read the listed docs (Explore subagent if context is tight)
 3. Optional: run `gstack:health` for a baseline (Wave F already drove
    ruff to 0, so the score should be high)
-4. **Dispatch Wave G as 3 worktree agents** (G1 + G3 + G6 from the
-   table above). Create `.worktrees/g1-ci-gates`,
-   `.worktrees/g3-cli-db`, `.worktrees/g6-testcontainers`.
-5. While Wave G runs, do useful main-context work:
-   - Plan Wave H (P3.C.5 auditor PDF + P3.B.5 schema-violation
+4. **Dispatch Wave H as 3 worktree agents** (H1 + H3 + H6 from the
+   table above). Create `.worktrees/h1-ci-gates`,
+   `.worktrees/h3-cli-db`, `.worktrees/h6-testcontainers`.
+5. While Wave H runs, do useful main-context work:
+   - Plan Wave I (P3.C.5 auditor PDF + P3.B.5 schema-violation
      metrics + P3.D.3 webhook). All have isolatable scopes.
    - Read remaining `docs/02_REQUIREMENTS_AND_DECISIONS.md` ADRs you
      haven't seen
-6. As Wave G completes, dispatch a foreground verification agent to
+6. As Wave H completes, dispatch a foreground verification agent to
    confirm GREEN. Then cherry-pick each agent's commits to `main` in
    dependency order. Tear down worktrees.
-7. **Dispatch Wave H** with the bigger feature items, again in
+7. **Dispatch Wave I** with the bigger feature items, again in
    worktrees.
 8. Repeat the cadence. Aim for 2-3 waves per session.
 9. End the session with:

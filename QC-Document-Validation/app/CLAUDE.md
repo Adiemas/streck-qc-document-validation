@@ -21,10 +21,11 @@ workers/  ──┘
 | `services/` | Pure logic (normalization, validation) + orchestrators | models, integrations |
 | `integrations/` | One file per external system; the only place they're touched | models, config |
 | `routers/` | HTTP endpoints; thin HTTP↔service translation | services, dependencies, middleware |
-| `workers/` | Async queue consumer | services, integrations |
+| `workers/` | Async queue consumer + cron-style loops (extraction, self-heal, file cleanup) | services, integrations |
 | `cli/` | `streck-qc` Click commands | services, integrations |
-| `middleware/` | Cross-cutting (auth, request context) | config |
+| `middleware/` | Cross-cutting (auth, request context, rate limit) | config |
 | `config.py` | Pydantic Settings from `.env` | — |
+| `db.py` | Async SQLAlchemy engine + sessionmaker factory (lifespan wires) | config |
 | `main.py` | FastAPI app + lifespan wiring | everything |
 | `dependencies.py` | DI providers — the single seam for tests | services, integrations |
 

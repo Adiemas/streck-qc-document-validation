@@ -43,7 +43,7 @@ class ExtractionService:
 
 ## ExtractionService pipeline (one job, end-to-end)
 
-11 ordered steps inside `process_job`:
+12 ordered steps inside `process_job`:
 
 1. status → EXTRACTING + audit `EXTRACTION_STARTED`
 2. Download both PDFs from blob storage (parallel)

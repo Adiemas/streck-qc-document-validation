@@ -293,6 +293,74 @@ landed in 4 atomic commits from `.worktrees/f1-lint`. Pure formatting
 verdict: GREEN. P2.H.4 (flip CI lint gate from `continue-on-error: true`
 → `false`) is now a 1-line follow-up — a 2-minute commit, not a wave.
 
+**Wave G status (2026-05-19, 4-agent parallel verification):** Read-only
+audit, not a code wave. 4 background agents reproduced + verified every
+shipped claim. Findings:
+
+- ✅ **Test suite** — `make test` runs 255 passed in ~14s (245 unit +
+  10 replay). Confirms POC_SUMMARY count. Ruff: 0 errors. Routes: 15
+  registered (matches claim). **Mypy strict: 88 errors in 21 files**
+  (mostly missing-annotation on FastAPI router signatures + 3
+  `msgraph.generated.*` stub gaps). POC_SUMMARY never claimed mypy
+  clean, but `make typecheck` exists as a target — explicitly known
+  not-green, future wave can drive this to 0.
+- ✅ **HTTP API surface** — Every route (11 application + 4 FastAPI
+  auto) exercised via `TestClient` against the same DI overrides used
+  by `tests/unit/test_routers.py`. Idempotency PASS: first POST → 202,
+  replay with same key+body → 200 + identical `job_id`, replay with
+  same key + different body → 409. Rate limit PASS: hammering POSTs
+  produces 429 with `Retry-After: 60` past the 60-req/min budget;
+  `rate_limit_throttled_total{method,path}` increments on `/metrics`.
+- ✅ **`streck-qc` CLI** — 9 of 11 leaf commands exit-0 standalone:
+  `rules {check,show,diff}`, `replay`, `replay-all`, `extract --from-json`,
+  `highlight` (with `--po-pdf`/`--coc-pdf` flags), `compare-prompts`
+  (V1 stub), `db {status,dump}` (V1 stubs). The two gated commands
+  (`extract` without `--from-json`, `record`) require
+  `ANTHROPIC_API_KEY`. Minor cosmetic: `app/cli/__init__.py` is empty;
+  the Click group lives in `app/cli/__main__.py` (no functional impact).
+- ✅ **`.planning/MANUAL_USAGE.md` created** (622 lines) — Quickstart
+  recipe, per-route curl examples, CLI command surface, operations
+  runbook (reading `/metrics`, draining the queue, retrying a
+  quarantined job).
+- ⚠️ **Doc audit produced 4 HIGH / 9 MED / 7 LOW findings.** All
+  resolved in the Wave G docs-sync commit:
+  - HIGH: 3 files (`app/CLAUDE.md` middleware row, `app/routers/CLAUDE.md`
+    middleware section, `QC-Document-Validation/CLAUDE.md` status block,
+    `MANUAL_USAGE.md` middleware notes) claimed inbound order
+    `CORS → RateLimit → JobContext → app`. Wrong: Starlette dispatches
+    in reverse registration order, so the actual inbound order is
+    `JobContext → RateLimit → CORS → app`. Fixed.
+  - HIGH: Root `CLAUDE.md` §8 + §9 still referenced `lookup_lot_in_qms`
+    as a V2 deliverable; QMS was permanently dropped 2026-05-19.
+    Replaced with the M365 admin Mail.Send blocker and a QMS-dropped
+    note.
+  - HIGH: `tests/CLAUDE.md` Coverage target said 207 tests / ~15s and
+    Run section said ~6s. Updated to 255 / ~14s.
+  - MED: `app/models/CLAUDE.md` didn't enumerate any repos or mention
+    `ExtractionFailureRepo` / bare-string `QUARANTINED` +
+    `FAILED_PERMANENTLY` statuses. Added a full ORM table + repo
+    inventory and a Job-status-values section linking to backlog
+    item #13 (JobStatus enum).
+  - MED: `app/services/CLAUDE.md` said "11 ordered steps" but the
+    numbered list has 12. Fixed.
+  - MED: `app/CLAUDE.md` middleware row only said "(auth, request
+    context)". Added rate limit. Also added `db.py` to the
+    top-level file table (was missing despite P2.A.1 wiring).
+  - MED: `.planning/CLAUDE.md` said "three documents"; there are now
+    five (added NEXT_SESSION_PROMPT.md and MANUAL_USAGE.md).
+  - MED: Root `CLAUDE.md` §7 said `make test` runs in `~9s`; updated
+    to `~14s` to match the 255-test reality.
+  - MED: `tests/integration/CLAUDE.md` didn't list the three files in
+    the directory. Added an inventory table.
+
+**Test count after Wave G: still 255 passing** (audit-only wave;
+no code changes). New file: `.planning/MANUAL_USAGE.md`. Doc files
+touched: `CLAUDE.md` (root), `QC-Document-Validation/CLAUDE.md`,
+`app/CLAUDE.md`, `app/models/CLAUDE.md`, `app/services/CLAUDE.md`,
+`app/routers/CLAUDE.md`, `tests/CLAUDE.md`, `tests/integration/CLAUDE.md`,
+`.planning/CLAUDE.md`, `.planning/POC_SUMMARY.md` (this entry),
+`.planning/NEXT_SESSION_PROMPT.md`. Verification verdict: GREEN.
+
 ## What's deliberately V1-stubbed
 
 Items where the contract is in place but the deep implementation is gated

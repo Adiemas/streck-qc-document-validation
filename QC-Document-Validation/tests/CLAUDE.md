@@ -12,7 +12,7 @@ Four-layer testing pyramid per `docs/07` §6:
 ## Run
 
 ```bash
-make test              # unit + replay; ~6s
+make test              # unit + replay; ~14s on Wave F's 255 tests
 make test-unit         # unit only
 make test-replay       # replay only
 make test-contract     # vcrpy-cassette tests
@@ -86,10 +86,11 @@ mismatch). Replay tests parametrize across them in `tests/replay/test_replay.py`
 ## Coverage target
 
 Per `docs/05` §19: **unit + replay should run in < 5 seconds** on a dev
-laptop. As of Wave C close-out we're at ~15s with 207 tests — over
+laptop. As of Wave F close-out we're at ~14s with **255 tests** — over
 target but acceptable. Profile if it climbs significantly. Likely
 culprits: PyMuPDF report-writer fixtures (PDF synthesis is the slowest
-test class), self-heal worker async-loop ticks.
+test class), self-heal worker async-loop ticks, rate-limit middleware
+hammer test.
 
 ## Integration tier (Phase 2)
 

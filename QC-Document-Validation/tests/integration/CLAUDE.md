@@ -1,8 +1,15 @@
-# CLAUDE.md — Integration tests (live API)
+# CLAUDE.md — Integration tests (live API + Docker)
 
-The only layer in the test pyramid that **spends money and hits real
-external systems**. Everything here is gated `@pytest.mark.live` and
-opt-in.
+The only layer in the test pyramid that **spends money or hits real
+external systems**. Everything here is gated and opt-in.
+
+Files currently here:
+
+| File | Mark | Needs |
+|---|---|---|
+| `test_live_extraction.py` | `@pytest.mark.live` | Real `ANTHROPIC_API_KEY` (~$0.10/run) |
+| `test_blob.py` | `@pytest.mark.integration` | Docker + testcontainers (Azurite) |
+| `test_db.py` | `@pytest.mark.integration` | Docker + `testcontainers[postgres]` in pyproject (P2.A.8 partial) |
 
 ## Run
 

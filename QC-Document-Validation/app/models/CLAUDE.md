@@ -20,6 +20,32 @@ migrations/0001_initial.sql          (psql DDL — applied to live DB)
 config/validation_rules.yaml         (rule field references)
 ```
 
+## ORM tables + repos (currently in `db.py`)
+
+| Table | ORM row | Repo (real / fake) | Notable methods |
+|---|---|---|---|
+| `verification_jobs` | `VerificationJobRow` | `JobRepo` / `FakeJobRepo` | `create`, `get`, `set_status`, `set_completed`, `update_denormalized` (P2.D.1), `increment_retry` (P2.D.3), `list(status=, limit=, offset=)` (P2.A.7) |
+| `extraction_runs` | `ExtractionRunRow` | `ExtractionRunRepo` / `FakeExtractionRunRepo` | `insert`, `get_for_job` (P2.A.6) |
+| `field_results` | `FieldResultRow` | `FieldResultRepo` / `FakeFieldResultRepo` | `insert_many`, `list(job_id)` (P2.A.3) |
+| `discrepancies` | `DiscrepancyRow` | `DiscrepancyRepo` / `FakeDiscrepancyRepo` | `create`, `get`, `get_by_field_result`, `set_resolution`, `list_open` (P2.A.4) |
+| `audit_log` | `AuditLogRow` | `AuditRepo` / `FakeAuditRepo` | `record`, `list(job_id)` (P2.A.5) |
+| `extraction_failures` | `ExtractionFailureRow` | `ExtractionFailureRepo` / `FakeExtractionFailureRepo` | `insert`, `list_pending`, `mark_resolved` (P3.B.1) |
+
+## Job status values (bare strings, no enum yet)
+
+Job rows store `status` as a bare string. The values in the wild are:
+
+- `PENDING`, `EXTRACTING`, `VALIDATING` (in-flight)
+- `PASSED`, `FAILED` (terminal — happy path)
+- `QUARANTINED` (terminal — schema-violation; `self_heal_worker` reprompts)
+- `FAILED_PERMANENTLY` (terminal — DLQ after `max_job_retries`
+  transient Anthropic errors)
+
+A `JobStatus` enum is in the backlog (#13) — would replace the bare
+strings everywhere they appear. Don't add new statuses without
+updating callsites in `extraction.py`, `extraction_worker.py`, and the
+review-queue router.
+
 ## When you change `extraction.py`
 
 You MUST also update (in order):

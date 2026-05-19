@@ -9,7 +9,7 @@ the repo root.
 | File | Why |
 |---|---|
 | `../CLAUDE.md` | Project invariants + working style (2 min read) |
-| `.planning/CLAUDE.md` | Explains the 3 planning artifacts |
+| `.planning/CLAUDE.md` | Explains the 5 planning artifacts (incl. NEXT_SESSION_PROMPT + MANUAL_USAGE) |
 | `.planning/POC_SUMMARY.md` | What V1 shipped + what's bugged |
 | `.planning/ROADMAP.md` | All remaining phases P2–P5 with ~105 items |
 | `../docs/00_START_HERE.md` | Full project memory entry point (only if you need depth) |
@@ -93,8 +93,9 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D + Wave E + Wav
   `EXTRACTION_DLQ` (P2.D.3). `max_job_retries` default 3.
 - Per-user rate-limit middleware (`RateLimitMiddleware`) with in-memory
   token-bucket; 429 + `Retry-After: 60` past `RATE_LIMIT_PER_MINUTE`
-  (default 60) (P3.D.1). Wired BEFORE `JobContextMiddleware` so
-  request execution order is `CORS → RateLimit → JobContext → app`.
+  (default 60) (P3.D.1). Registered between CORS and JobContext;
+  because Starlette reverses registration order on the way in, the
+  inbound execution order is `JobContext → RateLimit → CORS → app`.
 - Prometheus `/metrics` endpoint backed by `MetricsRegistry` pure
   service; counters `jobs_total{status=...}`,
   `rate_limit_throttled_total` wired (P3.D.4). Further callsite wiring

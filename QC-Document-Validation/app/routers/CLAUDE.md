@@ -42,8 +42,15 @@ async def handler(
 ## Middleware (request execution order)
 
 ```
-CORSMiddleware → RateLimitMiddleware (P3.D.1) → JobContextMiddleware → app
+client → JobContextMiddleware → RateLimitMiddleware (P3.D.1) → CORSMiddleware → app
 ```
+
+Starlette dispatches `add_middleware` calls in **reverse order** of
+registration on the way in, so the LAST middleware registered in
+`main.py` ends up outermost. Today's registration order in `main.py`
+is `CORS → RateLimit → JobContext`, which means `JobContext` is hit
+first on inbound requests and `request_id` is set before the rate-limit
+check runs.
 
 `RateLimitMiddleware` enforces per-user token-bucket on `POST`/`PATCH`/
 `PUT`/`DELETE`; `GET` always passes. Actor key resolution: `user_var`

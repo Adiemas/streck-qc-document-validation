@@ -38,7 +38,9 @@ If a session veers toward violating one, push back.
 6. **No PHI / patient data.** Business records only. HIPAA does not apply.
 7. **No trend analytics in this app.** Different developer's project.
 8. **Outlook email only.** No Slack, no Teams. V1 = stub behind
-   `INotificationService`; V2 = Microsoft Graph.
+   `INotificationService`; V2 = Microsoft Graph (already implemented;
+   swapped in via `NOTIFICATIONS_ENABLED=true`; live send currently
+   gated on M365 admin provisioning `Mail.Send`).
 9. **No Azure DevOps work-item integration.**
 10. **Don't auto-correct COCs.** Surface mismatches; human always resolves.
 
@@ -128,7 +130,7 @@ make dev               # docker-compose up (postgres, redis, azurite) + uvicorn 
 make worker            # python -m app.workers.extraction_worker
 
 # Tests
-make test              # unit + replay (~9s, no Docker, no API key)
+make test              # unit + replay (~14s, no Docker, no API key)
 make test-replay       # replay tests only
 make test-contract     # vcrpy-recorded Anthropic + Graph calls
 make test-integration  # Azurite + Postgres testcontainers (needs Docker)
@@ -154,9 +156,18 @@ python -m app.cli extract ...
 
 1. **Sample real PO/COC pairs.** *Needed from:* Ethan + QC team. The field list in file 04 is informed guesswork; real templates will refine it. Replay fixtures need real documents to be load-bearing. Mitigation: build with synthetic PDFs that approximate Streck's templates.
 2. **Python vs C# for production.** *Needed from:* Ethan + team. POC builds in Python regardless (Ethan's primary skill, fastest SDK surface). Decision determines whether to port for production. File 06 keeps the C# port viable.
-3. **QMS REST API availability.** *Needed from:* IT / QMS owner. Gates the V2 `lookup_lot_in_qms` custom tool that turns the verifier into a three-way match (PO ↔ COC ↔ QMS). Doesn't block V1.
+3. **M365 admin for `Mail.Send` permission.** *Needed from:* IT / M365
+   admin. Gates the live Outlook Graph notification path (P3.A.4/.5).
+   `OutlookGraphNotificationService` is implemented + flag-gated; needs
+   real permission to send mail. Typical IT lag: 1–2 weeks.
 
-Operational blockers (V2 only): M365 admin for `Mail.Send` permission, Azure environment specifics, Regulatory Affairs retention sign-off. See file 10 §4–§6 for the full list.
+> **QMS dropped from scope** per stakeholder decision 2026-05-19. Any
+> ADR or roadmap item that depended on QMS access has either been removed
+> (P3 `lookup_lot_in_qms`) or reframed (P4 MCP server now exposes the
+> verifier itself, not QMS). Don't propose QMS-dependent features.
+
+Operational blockers (V2 only): Azure environment specifics, Regulatory
+Affairs retention sign-off. See file 10 §4–§6 for the full list.
 
 ---
 
@@ -170,6 +181,11 @@ notification on FAIL or override. Dev CLI runs locally and produces annotated
 PDFs for prompt iteration. Replay harness lets validation logic change without
 spending tokens. Hot-reload lets QC adjust comparison rules without redeploy.
 
-V2 wires Outlook email via Microsoft Graph and (when QMS API is available)
-adds the `lookup_lot_in_qms` custom tool. V3 extends to multi-document
-workflows, MCP server for QMS, and Custom Skill.
+V2 (mostly already shipped behind config flags as of 2026-05-19) wires
+Outlook email via Microsoft Graph, adds a self-healing extraction
+pipeline that quarantines and re-prompts schema-violating responses,
+generates downloadable PDF verification reports, and exposes
+operational endpoints (`/metrics`, rate limit, idempotency,
+debug-trace/replay, review-queue + reissue). V3 extends to multi-document
+workflows, an MCP server exposing the verifier itself (not QMS — that
+integration has been dropped), and a Custom Skill for Claude.ai.
