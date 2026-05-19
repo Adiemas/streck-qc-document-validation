@@ -30,10 +30,10 @@ Two parts:
 2. **`_main()`** — the production entry point. Wires real deps and
    starts the loop.
 
-   **V1 status:** `_main()` raises `RuntimeError` on the first dequeued
-   job because the per-job AsyncSession lifecycle isn't wired. **P2.B.2
-   in ROADMAP is the fix** — open a fresh session per dequeued job,
-   construct repos with it, pass into a fresh `ExtractionService`.
+   **Wired in P2.B.2.** Per-job AsyncSession opened from the lifespan
+   factory, repos constructed per-job, session committed/rolled-back on
+   success/failure. `WORKER_BACKEND={memory,redis}` flag (P2.B.4)
+   selects queue impl.
 
 ## Adding a new worker
 

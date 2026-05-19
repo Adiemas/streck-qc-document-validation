@@ -20,7 +20,7 @@ from uuid import UUID
 import structlog
 
 from app.config import settings
-from app.workers.queue import JobQueue, RedisJobQueue
+from app.workers.queue import JobQueue, build_job_queue
 
 log = structlog.get_logger()
 
@@ -55,35 +55,64 @@ async def run_worker(
 
 async def _main() -> None:
     """Production entry point — wires real deps and starts the loop."""
+    from app.db import create_engine_and_sessionmaker
     from app.integrations.anthropic_client import AnthropicClient
     from app.integrations.blob_storage import BlobStore
+    from app.models.db import (
+        AuditRepo,
+        DiscrepancyRepo,
+        ExtractionRunRepo,
+        FieldResultRepo,
+        JobRepo,
+    )
     from app.services.audit import AuditService
     from app.services.extraction import ExtractionService
     from app.services.notifications import StubNotificationService
     from app.services.rule_loader import RuleLoader
     from app.services.validation import ValidationEngine
 
-    queue = RedisJobQueue.from_url(settings.redis_url)
+    queue = build_job_queue(settings)
 
-    # NOTE: a real worker session-per-job lifecycle goes here; for the V1
-    # POC the orchestrator is constructed once per process. When the DB
-    # session pattern is wired (P5 todo), update this factory to open a
-    # session per dequeued job.
+    # Process-wide singletons: the engine + sessionmaker pair (sessions
+    # are still per-job, see _process below); the rule loader (with file
+    # watcher); the SDK chokepoints; and the notification stub.
+    engine, session_maker = create_engine_and_sessionmaker(settings.database_url)
     rule_loader = RuleLoader("config/validation_rules.yaml", watch=True)
     validator = ValidationEngine(rule_loader)
     anthropic = AnthropicClient()
     blob = BlobStore.from_connection_string(settings.azure_storage_conn)
     notifications = StubNotificationService()
 
-    # Repos require an AsyncSession. The worker normally creates one per
-    # dequeued job; for the V1 POC we raise a clear runtime error rather
-    # than ship a half-wired worker.
     async def _process(job_id: UUID) -> None:
-        raise RuntimeError(
-            "Worker session factory not yet wired — see app/workers/extraction_worker.py "
-            "for the integration point. Use the CLI or ExtractionService directly "
-            "with constructed repos in the interim."
-        )
+        """Open a fresh AsyncSession per dequeued job, build per-session
+        repos, run the orchestrator, commit on success / rollback on failure.
+
+        Exceptions bubble so `run_worker` can DLQ the job with full context.
+        """
+        async with session_maker() as session:
+            try:
+                job_repo = JobRepo(session)
+                run_repo = ExtractionRunRepo(session)
+                field_result_repo = FieldResultRepo(session)
+                audit_repo = AuditRepo(session)
+                discrepancy_repo = DiscrepancyRepo(session)
+                audit = AuditService(audit_repo)
+                service = ExtractionService(
+                    anthropic=anthropic,
+                    blob=blob,
+                    validator=validator,
+                    job_repo=job_repo,
+                    run_repo=run_repo,
+                    field_result_repo=field_result_repo,
+                    discrepancy_repo=discrepancy_repo,
+                    audit=audit,
+                    notifications=notifications,
+                )
+                await service.process_job(job_id)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
 
     stop_event = asyncio.Event()
 
@@ -102,6 +131,7 @@ async def _main() -> None:
         await run_worker(queue, _process, stop_event=stop_event)
     finally:
         await queue.close()
+        await engine.dispose()
 
 
 if __name__ == "__main__":
