@@ -27,6 +27,7 @@ from tests.fakes.blob import FakeBlobStore
 from tests.fakes.notification_service import FakeNotificationService
 from tests.fakes.repos import (
     FakeAuditRepo,
+    FakeDiscrepancyRepo,
     FakeExtractionRunRepo,
     FakeFieldResultRepo,
     FakeJobRepo,
@@ -57,17 +58,38 @@ async def _wire(extraction):
     anthropic = FakeAnthropicClient(extraction)
     run_repo = FakeExtractionRunRepo()
     field_result_repo = FakeFieldResultRepo()
+    discrepancy_repo = FakeDiscrepancyRepo()
     audit_repo = FakeAuditRepo()
     audit = AuditService(audit_repo)
     notifications = FakeNotificationService()
 
-    return job_id, anthropic, blob, job_repo, run_repo, field_result_repo, audit_repo, notifications
+    return (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        field_result_repo,
+        discrepancy_repo,
+        audit_repo,
+        notifications,
+    )
 
 
 @pytest.mark.asyncio
 async def test_clean_match_marks_job_passed_and_fires_no_notification(validator):
     extraction = build_extraction()  # default: clean match
-    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, notif = await _wire(extraction)
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
 
     svc = ExtractionService(
         anthropic=anthropic,
@@ -76,15 +98,7 @@ async def test_clean_match_marks_job_passed_and_fires_no_notification(validator)
         job_repo=job_repo,
         run_repo=run_repo,
         field_result_repo=fr_repo,
-        audit=audit,
-        notifications=notif,
-    ) if False else ExtractionService(  # workaround: 'audit' is the AuditService instance
-        anthropic=anthropic,
-        blob=blob,
-        validator=validator,
-        job_repo=job_repo,
-        run_repo=run_repo,
-        field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
         audit=AuditService(audit_repo),
         notifications=notif,
     )
@@ -100,6 +114,8 @@ async def test_clean_match_marks_job_passed_and_fires_no_notification(validator)
     assert sorted(anthropic.deleted) == sorted(
         ["file_production_order.pdf_id", "file_coc.pdf_id"]
     )
+    # No FAILed fields → no Discrepancy rows
+    assert disc_repo.discrepancies == {}
 
 
 @pytest.mark.asyncio
@@ -108,7 +124,17 @@ async def test_mismatch_marks_job_failed_and_fires_one_notification(validator):
     extraction = build_extraction(
         coc_overrides={"expiration_date": "2027-03-25"},
     )
-    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, notif = await _wire(extraction)
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
 
     svc = ExtractionService(
         anthropic=anthropic,
@@ -117,6 +143,7 @@ async def test_mismatch_marks_job_failed_and_fires_one_notification(validator):
         job_repo=job_repo,
         run_repo=run_repo,
         field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
         audit=AuditService(audit_repo),
         notifications=notif,
     )
@@ -137,7 +164,17 @@ async def test_mismatch_marks_job_failed_and_fires_one_notification(validator):
 @pytest.mark.asyncio
 async def test_pipeline_persists_raw_run_and_field_results(validator):
     extraction = build_extraction()
-    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, notif = await _wire(extraction)
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
 
     svc = ExtractionService(
         anthropic=anthropic,
@@ -146,6 +183,7 @@ async def test_pipeline_persists_raw_run_and_field_results(validator):
         job_repo=job_repo,
         run_repo=run_repo,
         field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
         audit=AuditService(audit_repo),
         notifications=notif,
     )
@@ -168,7 +206,17 @@ async def test_pipeline_persists_raw_run_and_field_results(validator):
 @pytest.mark.asyncio
 async def test_state_machine_passes_through_extracting_then_validating(validator):
     extraction = build_extraction()
-    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, notif = await _wire(extraction)
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
 
     svc = ExtractionService(
         anthropic=anthropic,
@@ -177,6 +225,7 @@ async def test_state_machine_passes_through_extracting_then_validating(validator
         job_repo=job_repo,
         run_repo=run_repo,
         field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
         audit=AuditService(audit_repo),
         notifications=notif,
     )
@@ -189,7 +238,17 @@ async def test_state_machine_passes_through_extracting_then_validating(validator
 @pytest.mark.asyncio
 async def test_audit_log_records_start_and_completion_events(validator):
     extraction = build_extraction()
-    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, notif = await _wire(extraction)
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
 
     svc = ExtractionService(
         anthropic=anthropic,
@@ -198,6 +257,7 @@ async def test_audit_log_records_start_and_completion_events(validator):
         job_repo=job_repo,
         run_repo=run_repo,
         field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
         audit=AuditService(audit_repo),
         notifications=notif,
     )
@@ -223,7 +283,17 @@ async def test_lot_number_and_po_number_backfilled_on_job_row(validator):
     extraction = build_extraction(
         po_overrides={"lot_number": "LOT-77-Z", "po_number": "PO-555111"},
     )
-    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, notif = await _wire(extraction)
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
 
     svc = ExtractionService(
         anthropic=anthropic,
@@ -232,6 +302,7 @@ async def test_lot_number_and_po_number_backfilled_on_job_row(validator):
         job_repo=job_repo,
         run_repo=run_repo,
         field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
         audit=AuditService(audit_repo),
         notifications=notif,
     )
@@ -240,6 +311,63 @@ async def test_lot_number_and_po_number_backfilled_on_job_row(validator):
     job = job_repo.jobs[job_id]
     assert job.lot_number == "LOT-77-Z"
     assert job.po_number == "PO-555111"
+
+
+@pytest.mark.asyncio
+async def test_failed_fields_create_one_discrepancy_each(validator):
+    """P2.D.2: every FieldResult with status==FAIL must produce a Discrepancy
+    row carrying both PO and COC context (values, raw values, citations)."""
+    # Two real mismatches: expiration_date and product_code.
+    extraction = build_extraction(
+        coc_overrides={
+            "expiration_date": "2027-03-25",
+            "product_code": "ABC-999",
+        },
+    )
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
+
+    svc = ExtractionService(
+        anthropic=anthropic,
+        blob=blob,
+        validator=validator,
+        job_repo=job_repo,
+        run_repo=run_repo,
+        field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
+        audit=AuditService(audit_repo),
+        notifications=notif,
+    )
+    report = await svc.process_job(job_id)
+
+    failed_field_names = {r.field_name for r in report.field_results if r.status == FieldStatus.FAIL}
+    persisted_field_names = {d.field_name for d in disc_repo.discrepancies.values()}
+    # One Discrepancy per FAILed field, no more no less.
+    assert persisted_field_names == failed_field_names
+    assert len(disc_repo.discrepancies) == report.fields_failed
+    # Every persisted row carries the expected metadata.
+    for d in disc_repo.discrepancies.values():
+        assert d.job_id == job_id
+        assert d.status == "OPEN"
+        assert d.explanation  # non-empty
+        # Both values populated for real mismatches (neither side missing)
+        assert d.po_value is not None
+        assert d.coc_value is not None
+    # Spot-check expiration_date specifically
+    exp = next(d for d in disc_repo.discrepancies.values() if d.field_name == "expiration_date")
+    assert exp.po_value == "2027-03-15"
+    assert exp.coc_value == "2027-03-25"
+    assert exp.po_citation is not None  # serialized dict
+    assert exp.coc_citation is not None
 
 
 @pytest.mark.asyncio
@@ -253,7 +381,17 @@ async def test_notification_failure_does_not_crash_the_job(validator):
     extraction = build_extraction(
         coc_overrides={"expiration_date": "2027-03-25"},  # forces FAIL → tries to notify
     )
-    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, _ = await _wire(extraction)
+    (
+        job_id,
+        anthropic,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        _,
+    ) = await _wire(extraction)
     notif = _BoomNotificationService()
 
     svc = ExtractionService(
@@ -263,6 +401,7 @@ async def test_notification_failure_does_not_crash_the_job(validator):
         job_repo=job_repo,
         run_repo=run_repo,
         field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
         audit=AuditService(audit_repo),
         notifications=notif,
     )
