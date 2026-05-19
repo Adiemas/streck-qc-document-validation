@@ -274,6 +274,122 @@ because it touches every file under `app/`.
 - **Ethan** for real PO/COC fixtures (file 10 §3.1) — still unblocks
   live extraction validation
 
+## End-to-end verification gap (Wave G punch list, 2026-05-19)
+
+Wave G confirmed everything **automated** — tests, lint, type, route
+contracts via TestClient, CLI commands against fakes. What remains is
+proving the **runtime** flow against real infrastructure. Grouped by
+gating factor:
+
+### Achievable now (no external blocker)
+
+| # | Check | Cost | How |
+|---|---|---|---|
+| 1 | **Azurite round-trip** (P2.C.2 ⚠️) — write + read a PDF through `BlobStore` against real Azurite | Docker only | `docker compose up azurite` → `pytest tests/integration/test_blob.py -m integration` |
+| 2 | **Postgres repo round-trips** (P2.A.8 ⚠️) — exercise every repo against real asyncpg + migrations | Docker + 1-line pyproject add | Add `testcontainers[postgres]>=4.0` to `pyproject.toml`, then `pytest tests/integration/test_db.py -m integration` (Wave H6) |
+| 3 | **Full local stack manual run** (P2.B.3) — boot uvicorn + worker against postgres+redis+azurite, POST 2 synthetic PDFs from `tests/fixtures/01_synthetic_clean_match/`, watch the worker transition `PENDING → EXTRACTING → VALIDATING → PASSED/FAILED`, GET the result | Docker only (uses `--from-json` no-API path) | `make dev` + `make worker` + curl recipe in `.planning/MANUAL_USAGE.md` §"End-to-end manual verification" |
+| 4 | **Mypy strict cleanup** — 88 errors → 0 unblocks the strict CI gate | ~half a day | Proposed Wave H7 |
+
+### Achievable for ~$0.10 in API cost
+
+| # | Check | Cost | Unblocks |
+|---|---|---|---|
+| 5 | **First live Anthropic call** (P2.C.1 ⚠️) — confirms `beta.messages.parse` returns a validated `CrossDocumentExtraction` with citations against the current SDK version; resolves the defensive `.parsed_output` vs `.parsed` fallback | ~$0.05 per fixture pair | `export ANTHROPIC_API_KEY=sk-ant-...` → `pytest tests/integration/test_live_extraction.py -m live` |
+| 6 | **Cassette capture** (P2.C.3) — record VCR cassette so `make test-contract` runs in CI without API key | included in (5) | First successful (5) writes the YAML cassette |
+
+### Blocked on external
+
+| # | Check | Blocker | Owner |
+|---|---|---|---|
+| 7 | Live Outlook email send (P3.A.4/.5) | M365 admin must grant `Mail.Send` Graph permission | IT / M365 admin (1–2 wk lag) |
+| 8 | Field-list refinement + load-bearing fixtures | Real PO/COC pairs from Streck (synthetic fixtures are placeholders) | Ethan + Streck QC team |
+| 9 | React frontend (P2.G) — review queue, override UI, PDF highlight viewer | Independent workstream; needs a React dev | Frontend hire |
+| 10 | Azure deploy + Key Vault + immutable blob policy (P5.C–D) | Subscription + region from cloud team | Cloud team |
+
+### Recommended order
+
+To prove "the flow works" most efficiently: **do #1–#3 in one Docker
+session (one afternoon, no API cost).** That goes from "tests pass
+against fakes" to "uvicorn + worker actually process a job end-to-end
+against real Postgres / Redis / Azurite." After that, **#5 (one paid
+live call, ~$0.05) is the only thing standing between you and "this
+app works against the real Anthropic API."** Everything else (mypy,
+frontend, Azure deploy, Graph mail) is incremental polish or blocked
+on someone else's timeline.
+
+## Public GitHub remote + Streck-work clone workflow
+
+The repo is now public at
+**https://github.com/Adiemas/streck-qc-document-validation**.
+GitHub Actions CI runs on every push (unit + replay + ruff on the
+Python 3.11 / 3.12 matrix). First post-publication run completed in
+~1m21s.
+
+### Cloning into a Streck-internal environment
+
+```bash
+# Fresh clone (read-only is sufficient for Streck-side work)
+git clone https://github.com/Adiemas/streck-qc-document-validation
+cd streck-qc-document-validation/QC-Document-Validation
+pip install -e .                            # editable install picks up app/ + cli
+make test                                   # 255 pass in ~14s; no infra needed
+```
+
+If the Streck side wants to fork into a Streck-org GitHub repo, the
+cleanest pattern is:
+
+```bash
+# On the Streck side: fork via the GitHub UI or
+gh repo fork Adiemas/streck-qc-document-validation --org <streck-org> --clone
+
+# Then add this public repo as `upstream` for ongoing syncs
+git remote add upstream https://github.com/Adiemas/streck-qc-document-validation
+git fetch upstream
+git merge upstream/main                     # or rebase, depending on preference
+```
+
+### Pushing updates back to the public repo
+
+The single-developer flow used so far (no PRs, just commit on `main`):
+
+```bash
+git checkout main
+# ... do work, commit per-item with [P2.X.Y] / [P3.X.Y] tags ...
+git push origin main                        # triggers CI automatically
+gh run watch                                # tail the GitHub Actions run
+```
+
+If/when a second developer joins, switch to PR flow:
+
+```bash
+git checkout -b wave-i-<slug>
+# ... work ...
+git push -u origin wave-i-<slug>
+gh pr create --base main --title "..." --body "..."
+gh pr checks --watch                        # gate on green CI
+gh pr merge --squash --delete-branch
+```
+
+### When the Streck environment needs private overrides
+
+The codebase has two layers built for this:
+
+- **`.env` (gitignored)** — `app/config.py` reads everything from env
+  vars. Override `ANTHROPIC_API_KEY`, `DATABASE_URL`, `REDIS_URL`,
+  `AZURE_STORAGE_CONN`, `NOTIFICATIONS_*`, `AZURE_AD_*` without
+  touching code. The shipping `.env.example` enumerates every knob.
+- **`config/validation_rules.yaml`** — hot-reloadable. Changing
+  thresholds, adding fields to compare, switching comparison types
+  does NOT require a code change or restart. The Streck QC team can
+  own this file once they have real PO/COC templates.
+
+If the Streck side needs to keep extensions private (custom rules,
+internal-only fields, real fixture PDFs), the pattern is: keep the
+private files in a Streck-internal repo and reference this public
+repo as a pinned dependency, OR fork into a private mirror and merge
+upstream selectively. Don't push real customer PDFs or lot numbers
+to the public repo.
+
 ## Working style
 
 - **Python first.** C# port is reference only.

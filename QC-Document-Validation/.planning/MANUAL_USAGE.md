@@ -432,6 +432,94 @@ worker retries it with the validator error appended to the prompt
 
 Reproduce: `pytest tests/unit/test_routers.py -v`.
 
+### End-to-end manual verification (Docker, no API spend)
+
+This is the "prove the system works against real infrastructure" recipe.
+Uses the no-API `--from-json` path so it costs $0; the only requirement
+is Docker for Postgres + Redis + Azurite. Once Steps 1–6 pass, you have
+proven uvicorn + worker process a job end-to-end against real backends.
+
+```bash
+# Prerequisites: Docker Desktop running; you are in
+#   streck-qc-document-validation/QC-Document-Validation/
+
+# Step 1 — bring up backends
+make dev                            # docker-compose: postgres, redis, azurite
+                                    # + uvicorn --reload on :8000
+# (in a second terminal)
+make worker                         # extraction worker dequeues from in-memory
+                                    # OR Redis based on WORKER_BACKEND
+
+# Step 2 — apply migrations
+make migrate                        # alembic upgrade head; applies 0001_initial
+
+# Step 3 — confirm health
+curl -s http://localhost:8000/health
+# → {"status":"ok","version":"0.1.0"}
+
+# Step 4 — submit the synthetic clean-match fixture
+PO=tests/fixtures/01_synthetic_clean_match/po.pdf
+COC=tests/fixtures/01_synthetic_clean_match/coc.pdf
+KEY=$(python -c 'import uuid; print(uuid.uuid4())')
+
+JOB=$(curl -s -X POST http://localhost:8000/api/verifications \
+  -H "Idempotency-Key: $KEY" \
+  -F "po_pdf=@$PO" \
+  -F "coc_pdf=@$COC" | python -c "import sys, json; print(json.load(sys.stdin)['job_id'])")
+echo "Submitted job $JOB"
+
+# Step 5 — poll until terminal (worker should pick up within ~1s)
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  STATUS=$(curl -s http://localhost:8000/api/verifications/$JOB | python -c "import sys, json; print(json.load(sys.stdin)['status'])")
+  echo "tick $i: $STATUS"
+  case $STATUS in PASSED|FAILED|QUARANTINED|FAILED_PERMANENTLY) break;; esac
+  sleep 2
+done
+
+# Step 6 — pull the field-level result + the auditor PDF
+curl -s http://localhost:8000/api/verifications/$JOB | python -m json.tool
+curl -s http://localhost:8000/api/verifications/$JOB/report.pdf -o report.pdf
+file report.pdf                     # → PDF document, version 1.x
+
+# Optional: debug-trace shows raw_response + parsed_response + audit log
+curl -s http://localhost:8000/debug/jobs/$JOB/trace | python -m json.tool
+
+# Optional: replay just the validation engine against the stored response
+curl -s -X POST http://localhost:8000/debug/jobs/$JOB/replay | python -m json.tool
+
+# Optional: tear down
+make stop                           # docker-compose down
+```
+
+**Without Docker:** use the CLI no-API path. This skips the API + worker
++ DB layers but still exercises extraction service composition, the
+validation engine, the highlighter, and the report writer end-to-end:
+
+```bash
+python -m app.cli extract \
+  tests/fixtures/01_synthetic_clean_match/po.pdf \
+  tests/fixtures/01_synthetic_clean_match/coc.pdf \
+  --from-json tests/fixtures/01_synthetic_clean_match/extraction.json
+# → prints 9 PASS rows + writes annotated PDFs to ./out/
+
+python -m app.cli replay-all
+# → regression-checks all 3 fixtures against the current YAML rules
+```
+
+**With paid live API** (~$0.05/run, single Anthropic call):
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...    # real key, not the DUMMY default
+pytest tests/integration/test_live_extraction.py -m live -v
+# → proves beta.messages.parse returns a validated
+#   CrossDocumentExtraction with citations against the current SDK
+```
+
+A successful live run is the gate to lock in the
+`.parsed_output`/`.parsed` defensive fallback in `AnthropicClient` and
+record the first VCR cassette so `make test-contract` can run in CI
+without a key (P2.C.3).
+
 ---
 
 ## Developer CLI
