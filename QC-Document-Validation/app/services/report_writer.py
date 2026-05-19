@@ -1,8 +1,10 @@
-"""Self-contained PDF verification report builder (P3.C.1).
+"""Self-contained PDF verification report builder (P3.C.1, P3.C.2).
 
 A QC reviewer (or downstream auditor) can download a single PDF that
 captures everything that happened to a verification job: which fields
-matched, which failed, and the verbatim citations from each source PDF.
+matched, which failed, the verbatim citations from each source PDF, and
+inline annotated views of both the Production Order and the COC so the
+provenance is reviewable without having to chase three files at once.
 
 Layout:
   Page 1     Summary cover — job header, overall PASS/FAIL, totals,
@@ -11,9 +13,11 @@ Layout:
   Page 2..N  One section per validated field — name, status, comparison
              type, PO value (raw + normalized), COC value (raw + normalized),
              citation page numbers + verbatim cited_text, explanation.
-  Final pages  Inline annotated views of the PO + COC source PDFs are
-               appended in P3.C.2 (next commit). The signature already
-               accepts the bytes so the endpoint contract is stable.
+  Final pages  Inline annotated views of the PO PDF and the COC PDF, with
+               citation rectangles highlighted yellow. The source PDF
+               bytes are NEVER modified — copies are opened from
+               `fitz.open(stream=...)` and the report assembles into a
+               fresh document.
 
 Hard invariants this module upholds (see `../../../CLAUDE.md`):
   - Source PDFs are immutable. We open from bytes, never write back.
@@ -34,6 +38,7 @@ from app.models.enums import FieldStatus
 from app.models.extraction import (
     Citation,
     CrossDocumentExtraction,
+    ExtractedField,
     FieldResult,
     ValidationReport,
 )
@@ -56,6 +61,7 @@ _BLACK = (0.0, 0.0, 0.0)
 _PASS_GREEN = (0.0, 0.55, 0.20)
 _FAIL_RED = (0.78, 0.10, 0.10)
 _MUTED = (0.40, 0.40, 0.40)
+_YELLOW_RGB = (1.0, 1.0, 0.0)  # matches `app.services.highlighting`
 
 # Fonts (PyMuPDF base14 short names)
 _FONT = "helv"
@@ -99,10 +105,12 @@ class ReportWriter:
         try:
             self._render_summary_page(report, job, validation_report, run)
             self._render_field_detail_pages(report, validation_report)
-            # NOTE: annotated PO + COC source views land in P3.C.2 (next
-            # commit). The bytes are accepted in the signature now so the
-            # endpoint contract is stable.
-            _ = (po_pdf_bytes, coc_pdf_bytes, extraction)
+            self._append_annotated_source(
+                report, po_pdf_bytes, extraction, side="po"
+            )
+            self._append_annotated_source(
+                report, coc_pdf_bytes, extraction, side="coc"
+            )
             return report.tobytes()
         finally:
             report.close()
@@ -236,6 +244,116 @@ class ReportWriter:
             y = _draw_field_section(page, fr, y)
             y += 10  # gap between sections
 
+    def _append_annotated_source(
+        self,
+        report: pymupdf.Document,
+        source_bytes: bytes,
+        extraction: CrossDocumentExtraction,
+        *,
+        side: str,
+    ) -> None:
+        """Open the source PDF from bytes, draw citation highlights on
+        every cited field for ``side`` ('po' or 'coc'), and append every
+        annotated page to the report.
+
+        Source bytes are immutable: ``pymupdf.open(stream=...)`` works on
+        a copy of the bytes the SDK manages internally. We never write
+        them back to disk or to blob — the report gets the annotated
+        pages copied into it via ``insert_pdf``.
+
+        The highlighting logic mirrors `app.services.highlighting` (same
+        yellow color + cited_text search), but operates on the in-memory
+        document we already own; we'd otherwise have to write a tempfile,
+        re-read it, and reopen — wasteful given we just need the pages.
+        Flag for future refactor: factor the loop body into a shared
+        helper if a third caller appears.
+        """
+        label = "Production Order" if side == "po" else "Certificate of Compliance"
+
+        # Divider page so it's clear where the source view starts.
+        divider = report.new_page(width=_PAGE_W, height=_PAGE_H)
+        divider.insert_text(
+            (_MARGIN_X, _MARGIN_Y),
+            f"Annotated source: {label}",
+            fontname=_FONT_BOLD,
+            fontsize=18,
+            color=_BLACK,
+        )
+        divider.insert_text(
+            (_MARGIN_X, _MARGIN_Y + 28),
+            "Yellow highlights mark the verbatim text Claude cited for each extracted "
+            "field.\nSource PDF is unmodified — these views are a copy.",
+            fontname=_FONT,
+            fontsize=11,
+            color=_MUTED,
+        )
+
+        if not source_bytes:
+            # Defensive — keep the report self-consistent if blob is empty.
+            divider.insert_text(
+                (_MARGIN_X, _MARGIN_Y + 72),
+                "(Source PDF unavailable.)",
+                fontname=_FONT,
+                fontsize=11,
+                color=_FAIL_RED,
+            )
+            return
+
+        try:
+            src = pymupdf.open(stream=source_bytes, filetype="pdf")
+        except Exception as exc:  # pragma: no cover - defensive
+            divider.insert_text(
+                (_MARGIN_X, _MARGIN_Y + 72),
+                f"(Source PDF could not be opened: {exc})",
+                fontname=_FONT,
+                fontsize=11,
+                color=_FAIL_RED,
+            )
+            return
+
+        try:
+            self._highlight_source_inplace(src, extraction, side=side)
+            report.insert_pdf(src)
+        finally:
+            src.close()
+
+    def _highlight_source_inplace(
+        self,
+        doc: pymupdf.Document,
+        extraction: CrossDocumentExtraction,
+        *,
+        side: str,
+    ) -> None:
+        """For every cited field on ``side``, draw a yellow highlight
+        over each match of `cited_text` on the cited page.
+
+        Logic mirrors `highlighting.highlight_pdf_from_extraction`.
+        """
+        side_extraction = (
+            extraction.production_order if side == "po" else extraction.coc
+        )
+        for _name, field in _iter_extracted_fields(side_extraction):
+            if field is None or field.citation is None:
+                continue
+            page_index = field.citation.page_number - 1
+            if not (0 <= page_index < len(doc)):
+                continue
+            page = doc[page_index]
+            for rect in page.search_for(field.citation.cited_text):
+                annot = page.add_highlight_annot(rect)
+                annot.set_colors(stroke=_YELLOW_RGB)
+                annot.set_info(
+                    title=field.field_name,
+                    content=(
+                        f"{field.field_name}\n"
+                        f"value: {field.value}\n"
+                        f"raw:   {field.raw_value_seen}\n"
+                        f"confidence: {field.confidence:.2f}"
+                    ),
+                )
+                annot.update()
+
+
 # --------------------------------------------------------------------------- #
 # Module-level helpers (pure)
 # --------------------------------------------------------------------------- #
@@ -290,6 +408,18 @@ def _draw_kv_block(
         )
         y += line_h
     return y
+
+
+def _iter_extracted_fields(extraction: Any):
+    """Yield (name, ExtractedField | None) over every field on a side extraction.
+
+    Matches the iteration shape of `highlighting._iter_fields`.
+    """
+    for name, value in extraction.model_dump().items():
+        if isinstance(value, dict) and "field_name" in value:
+            yield name, ExtractedField.model_validate(value)
+        elif value is None:
+            yield name, None
 
 
 def _estimate_field_block_height(fr: FieldResult) -> float:

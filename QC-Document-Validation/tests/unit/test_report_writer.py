@@ -173,9 +173,8 @@ async def test_report_writer_produces_valid_pdf_bytes():
     # Re-opens without exception
     doc = pymupdf.open(stream=out, filetype="pdf")
     try:
-        # Cover + at least one detail page (annotated source pages land
-        # in P3.C.2, so this lower bound covers both commits).
-        assert len(doc) >= 2, f"expected multi-page report, got {len(doc)} pages"
+        # Cover + at least one detail + 2 dividers + 2 source pages = ≥6
+        assert len(doc) >= 5, f"expected multi-page report, got {len(doc)} pages"
     finally:
         doc.close()
 
@@ -229,6 +228,85 @@ async def test_report_writer_marks_failed_fields_distinctly():
 
     # Failed field's explanation surfaces so reviewer can see the why
     assert "2027-04-15" in text or "15-Apr-2027" in text
+
+
+@pytest.mark.asyncio
+async def test_report_writer_appends_annotated_source_pages():
+    """P3.C.2: report includes both PO and COC source views with citation
+    highlights drawn on them (not the originals — copies inside the report)."""
+    writer = ReportWriter()
+    # Use builder defaults so every cited_text is "<Label>: <value>", matching
+    # the synthetic PDFs below.
+    extraction = build_extraction()
+    vr = _make_validation_report(str(uuid4()))
+
+    po_pdf = _make_synthetic_pdf(
+        {
+            "lot_number": "12345-A",
+            "product_code": "ABC-100",
+            "manufacture_date": "03/15/2025",
+        }
+    )
+    coc_pdf = _make_synthetic_pdf(
+        {
+            "lot_number": "12345-A",
+            "product_code": "ABC-100",
+            "manufacture_date": "15-Mar-2025",
+        }
+    )
+
+    out = await writer.build_report(
+        job=_FakeJob(job_id=uuid4()),
+        validation_report=vr,
+        extraction=extraction,
+        po_pdf_bytes=po_pdf,
+        coc_pdf_bytes=coc_pdf,
+    )
+
+    doc = pymupdf.open(stream=out, filetype="pdf")
+    try:
+        # Divider page text identifies which source view is which.
+        all_text = "\n".join(p.get_text() for p in doc)
+        assert "Annotated source: Production Order" in all_text
+        assert "Annotated source: Certificate of Compliance" in all_text
+
+        # Highlight annotations should appear on at least one page of the
+        # appended source views. Tally across the whole report.
+        total_annots = 0
+        for page in doc:
+            total_annots += sum(1 for _ in (page.annots() or []))
+        assert total_annots >= 1, (
+            "expected at least one citation highlight on the appended source pages"
+        )
+    finally:
+        doc.close()
+
+
+@pytest.mark.asyncio
+async def test_report_writer_handles_empty_source_bytes_gracefully():
+    """If a blob is missing (download returned b''), the writer must NOT
+    crash — it should add a stub divider page and continue.
+
+    Defends the route from a 500 when one source PDF is unrecoverable.
+    """
+    writer = ReportWriter()
+    extraction = build_extraction()
+    vr = _make_validation_report(str(uuid4()))
+
+    out = await writer.build_report(
+        job=_FakeJob(job_id=uuid4()),
+        validation_report=vr,
+        extraction=extraction,
+        po_pdf_bytes=b"",
+        coc_pdf_bytes=b"",
+    )
+    assert out.startswith(b"%PDF-")
+    doc = pymupdf.open(stream=out, filetype="pdf")
+    try:
+        text = "\n".join(p.get_text() for p in doc)
+        assert "Source PDF unavailable" in text
+    finally:
+        doc.close()
 
 
 @pytest.mark.asyncio
