@@ -29,6 +29,9 @@ dependencies = [
     "azure-storage-blob>=12.20",
     "azure-identity>=1.18",
 
+    # Microsoft Graph (V2 Outlook notifications — docs/08)
+    "msgraph-sdk>=1.0",
+
     # YAML rules + hot reload
     "pyyaml>=6.0",
     "watchdog>=4.0",
