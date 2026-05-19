@@ -893,3 +893,112 @@ def test_list_jobs_respects_limit_and_offset(client: TestClient):
     assert ids == [str(seeded[3]), str(seeded[2])]
 
 
+# ============================================================
+# POST /api/jobs/{job_id}/reissue  (P2.E.4)
+# ============================================================
+
+
+def _seed_open_discrepancies(
+    client: TestClient,
+    job_id: UUID,
+    *,
+    count: int = 2,
+) -> list[UUID]:
+    """Seed N open Discrepancy rows for ``job_id``; return their ids."""
+    import asyncio
+
+    disc_repo = client.fakes["discrepancy_repo"]
+    ids: list[UUID] = []
+    for i in range(count):
+        did = asyncio.run(
+            disc_repo.create(
+                job_id=job_id,
+                field_name=f"field_{i}",
+                po_value=f"po-{i}",
+                coc_value=f"coc-{i}",
+                po_raw_value=f"po-{i}",
+                coc_raw_value=f"coc-{i}",
+                comparison_type="exact",
+                explanation=f"mismatch on field_{i}",
+            )
+        )
+        ids.append(did)
+    return ids
+
+
+def test_reissue_404_when_job_missing(client: TestClient):
+    """Unknown job_id → 404."""
+    r = client.post(
+        f"/api/jobs/{uuid4()}/reissue",
+        json={"reason": "vendor needs to resend"},
+    )
+    assert r.status_code == 404
+
+
+def test_reissue_marks_open_discrepancies_and_audits(client: TestClient):
+    """Happy path: every open discrepancy is RESOLVED + audit event fired."""
+    job_id = _seed_job(client, status="FAILED")
+    disc_ids = _seed_open_discrepancies(client, job_id, count=3)
+
+    r = client.post(
+        f"/api/jobs/{job_id}/reissue",
+        json={"reason": "lot mismatch + bad expiration"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["job_id"] == str(job_id)
+    assert body["discrepancies_marked"] == 3
+    assert body["reissue_recorded_at"]  # iso-timestamp present
+
+    # Every discrepancy is now RESOLVED with REQUEST_REISSUE.
+    disc_repo = client.fakes["discrepancy_repo"]
+    for did in disc_ids:
+        state = disc_repo.discrepancies[did]
+        assert state.status == "RESOLVED"
+        assert state.resolution_action == "REQUEST_REISSUE"
+        assert state.resolution_notes == "lot mismatch + bad expiration"
+        assert state.resolved_by == "dev@streck.local"
+        assert state.resolved_at is not None
+
+    # Audit event recorded once with the count + reason in payload.
+    audit_events = [
+        e for e in client.fakes["audit_repo"].events
+        if e["action"] == "REISSUE_REQUESTED"
+    ]
+    assert len(audit_events) == 1
+    assert audit_events[0]["job_id"] == job_id
+    assert audit_events[0]["actor"] == "dev@streck.local"
+    assert audit_events[0]["payload"]["discrepancy_count"] == 3
+    assert audit_events[0]["payload"]["reason"] == "lot mismatch + bad expiration"
+
+
+def test_reissue_with_zero_open_discrepancies_still_audits(client: TestClient):
+    """Reissue is still allowed when nothing is open — audit-only path."""
+    job_id = _seed_job(client, status="PASSED")
+
+    r = client.post(
+        f"/api/jobs/{job_id}/reissue",
+        json={"reason": "fresh COC requested for filing"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["job_id"] == str(job_id)
+    assert body["discrepancies_marked"] == 0
+
+    # Audit event fired even with zero marks.
+    audit_events = [
+        e for e in client.fakes["audit_repo"].events
+        if e["action"] == "REISSUE_REQUESTED"
+    ]
+    assert len(audit_events) == 1
+    assert audit_events[0]["payload"]["discrepancy_count"] == 0
+
+
+def test_reissue_rejects_empty_reason(client: TestClient):
+    """Missing or empty reason → 422 from Pydantic."""
+    job_id = _seed_job(client, status="FAILED")
+    r = client.post(
+        f"/api/jobs/{job_id}/reissue",
+        json={"reason": ""},
+    )
+    assert r.status_code == 422

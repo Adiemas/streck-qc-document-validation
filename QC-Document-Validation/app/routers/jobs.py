@@ -2,17 +2,26 @@
 
 - ``GET /api/jobs`` (P2.E.2): paginated review-queue listing, optionally
   filtered by status.
+- ``POST /api/jobs/{job_id}/reissue`` (P2.E.4): mark every open
+  discrepancy on a job ``REQUEST_REISSUE`` + audit the action.
 
-Thin HTTP <-> service translator. Heavy lifting lives in
-``JobRepo.list``.
+Both routes are thin HTTP <-> service translators. Heavy lifting lives in
+``JobRepo.list``, ``DiscrepancyRepo.list_open`` / ``set_resolution``, and
+``AuditService.record``.
 """
 from __future__ import annotations
 
-from uuid import UUID  # noqa: F401  (kept for future endpoints in this router)
+from datetime import datetime, timezone
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
-from app.dependencies import get_job_repo
+from app.dependencies import (
+    get_audit_service,
+    get_discrepancy_repo,
+    get_job_repo,
+)
 from app.middleware.auth import get_current_user
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
@@ -75,4 +84,73 @@ async def list_jobs(
         "limit": limit,
         "offset": offset,
         "count": len(summaries),
+    }
+
+
+# ---------------------------------------------------------------------------
+# POST /api/jobs/{job_id}/reissue  (P2.E.4)
+# ---------------------------------------------------------------------------
+
+
+class ReissueRequest(BaseModel):
+    """Body for the reissue endpoint.
+
+    ``reason`` is mandatory free-text — it ends up in every discrepancy's
+    ``resolution_notes`` AND in the audit event's payload so auditors can
+    see why a reissue was requested without joining tables.
+    """
+
+    reason: str = Field(min_length=1)
+
+
+@router.post("/{job_id}/reissue")
+async def request_reissue(
+    job_id: UUID,
+    body: ReissueRequest,
+    current_user: str = Depends(get_current_user),
+    job_repo=Depends(get_job_repo),
+    disc_repo=Depends(get_discrepancy_repo),
+    audit=Depends(get_audit_service),
+):
+    """Mark every open discrepancy on the job ``REQUEST_REISSUE``.
+
+    Bulk-resolves all open discrepancies in a single reviewer action.
+    Zero-open is still a valid call: the audit event records the intent
+    even when there's nothing to mark (e.g. a job that ended in PASS but
+    the reviewer wants a fresh COC anyway).
+    """
+    reason = body.reason.strip()
+    if not reason:
+        raise HTTPException(422, "reason is required")
+
+    job = await job_repo.get(job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found")
+
+    open_discrepancies = await disc_repo.list_open(job_id)
+    for disc in open_discrepancies:
+        await disc_repo.set_resolution(
+            disc.discrepancy_id,
+            action="REQUEST_REISSUE",
+            notes=reason,
+            resolved_by=current_user,
+        )
+
+    marked_count = len(open_discrepancies)
+    recorded_at = datetime.now(timezone.utc)
+
+    await audit.record(
+        job_id=job_id,
+        actor=current_user,
+        action="REISSUE_REQUESTED",
+        payload={
+            "reason": reason,
+            "discrepancy_count": marked_count,
+        },
+    )
+
+    return {
+        "job_id": str(job_id),
+        "discrepancies_marked": marked_count,
+        "reissue_recorded_at": recorded_at.isoformat(),
     }
