@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import asyncio
 import signal
-from typing import Awaitable, Callable, Optional, Protocol
+from collections.abc import Awaitable, Callable
+from typing import Protocol
 from uuid import UUID
 
 import structlog
@@ -51,9 +52,9 @@ class FailureRowLike(Protocol):
     """
 
     failure_id: UUID
-    job_id: Optional[UUID]
+    job_id: UUID | None
     raw_response: dict
-    schema_version: Optional[str]
+    schema_version: str | None
     error_message: str
     retry_count: int
 
@@ -68,7 +69,7 @@ class FailureRepoLike(Protocol):
         failure_id: UUID,
         *,
         triaged_by: str,
-        notes: Optional[str] = None,
+        notes: str | None = None,
     ) -> None: ...  # noqa: E704
 
 
@@ -85,7 +86,7 @@ async def run_self_heal_loop(
     run_process: ProcessFn,
     *,
     interval_seconds: float = 60.0,
-    stop_event: Optional[asyncio.Event] = None,
+    stop_event: asyncio.Event | None = None,
     batch_size: int = 50,
     max_retries: int = MAX_RETRIES,
 ) -> None:

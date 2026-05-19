@@ -10,8 +10,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.models.extraction import (
-    COCExtraction,
     Citation,
+    COCExtraction,
     CrossDocumentExtraction,
     ExtractedField,
     ProductionOrderExtraction,

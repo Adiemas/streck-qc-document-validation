@@ -7,7 +7,6 @@ JSON file and skips the live call.
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 
 import click

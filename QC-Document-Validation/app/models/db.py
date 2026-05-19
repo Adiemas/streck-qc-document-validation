@@ -9,12 +9,11 @@ construction is wired in P5 (app.config + app.main).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    JSON,
     BigInteger,
     Boolean,
     DateTime,
@@ -26,12 +25,12 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.models.extraction import FieldResult
-
 
 # ============================================================
 # Declarative base
@@ -60,14 +59,14 @@ class VerificationJobRow(Base):
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("NOW()")
     )
-    completed_at: Mapped[Optional[datetime]] = mapped_column(
+    completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    lot_number: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    po_number: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    lot_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    po_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
     po_blob_url: Mapped[str] = mapped_column(Text, nullable=False)
     coc_blob_url: Mapped[str] = mapped_column(Text, nullable=False)
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
@@ -112,10 +111,10 @@ class ExtractedFieldRow(Base):
     )
     document_type: Mapped[str] = mapped_column(String(32), nullable=False)
     field_name: Mapped[str] = mapped_column(String(64), nullable=False)
-    field_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    raw_value_seen: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    field_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw_value_seen: Mapped[str | None] = mapped_column(Text, nullable=True)
     confidence: Mapped[float] = mapped_column(Numeric(4, 3), nullable=False)
-    citation: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    citation: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
 
 class FieldResultRow(Base):
@@ -134,7 +133,7 @@ class FieldResultRow(Base):
     field_name: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(8), nullable=False)
     comparison_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     low_confidence_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("NOW()")
@@ -155,20 +154,20 @@ class DiscrepancyRow(Base):
         nullable=False,
     )
     field_name: Mapped[str] = mapped_column(String(64), nullable=False)
-    po_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    coc_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    po_raw_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    coc_raw_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    po_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    coc_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    po_raw_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    coc_raw_value: Mapped[str | None] = mapped_column(Text, nullable=True)
     comparison_type: Mapped[str] = mapped_column(String(32), nullable=False)
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
-    po_citation: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    coc_citation: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    po_citation: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    coc_citation: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     low_confidence_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="OPEN")
-    resolution_action: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    resolved_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    resolved_at: Mapped[Optional[datetime]] = mapped_column(
+    resolution_action: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resolution_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -182,14 +181,14 @@ class AuditLogRow(Base):
     __tablename__ = "audit_log"
 
     audit_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    job_id: Mapped[Optional[UUID]] = mapped_column(
+    job_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("verification_jobs.job_id", ondelete="SET NULL"),
         nullable=True,
     )
     actor: Mapped[str] = mapped_column(String(128), nullable=False)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
-    payload: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("NOW()")
     )
@@ -203,20 +202,20 @@ class ExtractionFailureRow(Base):
     failure_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True), primary_key=True, default=uuid4
     )
-    job_id: Mapped[Optional[UUID]] = mapped_column(
+    job_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("verification_jobs.job_id"),
         nullable=True,
     )
-    raw_response: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    schema_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    raw_response: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    triaged_at: Mapped[Optional[datetime]] = mapped_column(
+    triaged_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    triaged_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    triage_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    triaged_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    triage_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("NOW()")
     )
@@ -253,7 +252,7 @@ class JobRepo:
         self._s.add(row)
         await self._s.flush()
 
-    async def get(self, job_id: UUID) -> Optional[VerificationJobRow]:
+    async def get(self, job_id: UUID) -> VerificationJobRow | None:
         return await self._s.get(VerificationJobRow, job_id)
 
     async def update_status(self, job_id: UUID, status: str) -> None:
@@ -265,7 +264,7 @@ class JobRepo:
     async def set_completed(self, job_id: UUID) -> None:
         row = await self.get(job_id)
         if row is not None:
-            row.completed_at = datetime.now(timezone.utc)
+            row.completed_at = datetime.now(UTC)
             await self._s.flush()
 
     async def increment_retry(self, job_id: UUID) -> int:
@@ -294,8 +293,8 @@ class JobRepo:
     async def update_denormalized(
         self,
         job_id: UUID,
-        lot_number: Optional[str],
-        po_number: Optional[str],
+        lot_number: str | None,
+        po_number: str | None,
     ) -> None:
         """Backfill the denormalized ``lot_number`` and ``po_number`` columns.
 
@@ -312,7 +311,7 @@ class JobRepo:
     async def list(
         self,
         *,
-        status: Optional[str] = None,
+        status: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[VerificationJobRow]:
@@ -376,7 +375,7 @@ class ExtractionRunRepo:
         await self._s.flush()
         return row.run_id
 
-    async def get_for_job(self, job_id: UUID) -> Optional[ExtractionRunRow]:
+    async def get_for_job(self, job_id: UUID) -> ExtractionRunRow | None:
         """The latest extraction run for ``job_id`` (newest first), or None.
 
         Used by the debug-trace and replay endpoints (P2.E.5 / P2.E.6) +
@@ -430,10 +429,10 @@ class AuditRepo:
 
     async def insert(
         self,
-        job_id: Optional[UUID],
+        job_id: UUID | None,
         actor: str,
         action: str,
-        payload: Optional[dict[str, Any]] = None,
+        payload: dict[str, Any] | None = None,
     ) -> None:
         self._s.add(
             AuditLogRow(
@@ -479,14 +478,14 @@ class DiscrepancyRepo:
         *,
         job_id: UUID,
         field_name: str,
-        po_value: Optional[str],
-        coc_value: Optional[str],
-        po_raw_value: Optional[str],
-        coc_raw_value: Optional[str],
+        po_value: str | None,
+        coc_value: str | None,
+        po_raw_value: str | None,
+        coc_raw_value: str | None,
         comparison_type: str,
         explanation: str,
-        po_citation: Optional[dict[str, Any]] = None,
-        coc_citation: Optional[dict[str, Any]] = None,
+        po_citation: dict[str, Any] | None = None,
+        coc_citation: dict[str, Any] | None = None,
         low_confidence_flag: bool = False,
     ) -> UUID:
         row = DiscrepancyRow(
@@ -506,10 +505,10 @@ class DiscrepancyRepo:
         await self._s.flush()
         return row.discrepancy_id
 
-    async def get(self, discrepancy_id: UUID) -> Optional[DiscrepancyRow]:
+    async def get(self, discrepancy_id: UUID) -> DiscrepancyRow | None:
         return await self._s.get(DiscrepancyRow, discrepancy_id)
 
-    async def get_by_field_result(self, result_id: UUID) -> Optional[DiscrepancyRow]:
+    async def get_by_field_result(self, result_id: UUID) -> DiscrepancyRow | None:
         """Resolve a Discrepancy from a field_result row id.
 
         The PATCH /api/field_results/{result_id} endpoint receives the
@@ -546,7 +545,7 @@ class DiscrepancyRepo:
         row.resolution_action = action
         row.resolution_notes = notes
         row.resolved_by = resolved_by
-        row.resolved_at = datetime.now(timezone.utc)
+        row.resolved_at = datetime.now(UTC)
         await self._s.flush()
 
     async def list_open(self, job_id: UUID) -> list[DiscrepancyRow]:
@@ -586,9 +585,9 @@ class ExtractionFailureRepo:
     async def create(
         self,
         *,
-        job_id: Optional[UUID],
+        job_id: UUID | None,
         raw_response: dict[str, Any],
-        schema_version: Optional[str],
+        schema_version: str | None,
         error_message: str,
     ) -> UUID:
         row = ExtractionFailureRow(
@@ -601,7 +600,7 @@ class ExtractionFailureRepo:
         await self._s.flush()
         return row.failure_id
 
-    async def get(self, failure_id: UUID) -> Optional[ExtractionFailureRow]:
+    async def get(self, failure_id: UUID) -> ExtractionFailureRow | None:
         return await self._s.get(ExtractionFailureRow, failure_id)
 
     async def list_unfixed(self, limit: int = 50) -> list[ExtractionFailureRow]:
@@ -639,12 +638,12 @@ class ExtractionFailureRepo:
         failure_id: UUID,
         *,
         triaged_by: str,
-        notes: Optional[str] = None,
+        notes: str | None = None,
     ) -> None:
         row = await self.get(failure_id)
         if row is None:
             return
-        row.triaged_at = datetime.now(timezone.utc)
+        row.triaged_at = datetime.now(UTC)
         row.triaged_by = triaged_by
         row.triage_notes = notes
         await self._s.flush()

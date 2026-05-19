@@ -17,7 +17,6 @@ import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-
 # Date formats we recognize, in US-first priority order.
 # Order matters: the first format that parses wins.
 _DATE_FORMATS_US_FIRST: tuple[str, ...] = (

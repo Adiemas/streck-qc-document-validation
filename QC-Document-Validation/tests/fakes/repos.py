@@ -7,8 +7,8 @@ on what was persisted.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.models.extraction import FieldResult
@@ -21,9 +21,9 @@ class _JobState:
     submitted_by: str
     po_blob_url: str
     coc_blob_url: str
-    completed_at: Optional[datetime] = None
-    lot_number: Optional[str] = None
-    po_number: Optional[str] = None
+    completed_at: datetime | None = None
+    lot_number: str | None = None
+    po_number: str | None = None
     retry_count: int = 0
     # Monotonic insertion counter — used by ``FakeJobRepo.list`` to mimic
     # ``submitted_at DESC`` ordering without faking timestamps. Newer rows
@@ -54,7 +54,7 @@ class FakeJobRepo:
         )
         self._next_seq += 1
 
-    async def get(self, job_id: UUID) -> Optional[_JobState]:
+    async def get(self, job_id: UUID) -> _JobState | None:
         return self.jobs.get(job_id)
 
     async def update_status(self, job_id: UUID, status: str) -> None:
@@ -64,13 +64,13 @@ class FakeJobRepo:
 
     async def set_completed(self, job_id: UUID) -> None:
         if job_id in self.jobs:
-            self.jobs[job_id].completed_at = datetime.now(timezone.utc)
+            self.jobs[job_id].completed_at = datetime.now(UTC)
 
     async def update_denormalized(
         self,
         job_id: UUID,
-        lot_number: Optional[str],
-        po_number: Optional[str],
+        lot_number: str | None,
+        po_number: str | None,
     ) -> None:
         if job_id in self.jobs:
             self.jobs[job_id].lot_number = lot_number
@@ -86,7 +86,7 @@ class FakeJobRepo:
     async def list(
         self,
         *,
-        status: Optional[str] = None,
+        status: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[_JobState]:
@@ -154,7 +154,7 @@ class FakeExtractionRunRepo:
         )
         return run_id
 
-    async def get_for_job(self, job_id: UUID) -> Optional[_RunRecord]:
+    async def get_for_job(self, job_id: UUID) -> _RunRecord | None:
         """Latest run for ``job_id`` (last-inserted wins) or None.
 
         Insertion order in the fake's list ≈ ``created_at`` order in the
@@ -192,20 +192,20 @@ class _DiscrepancyState:
     discrepancy_id: UUID
     job_id: UUID
     field_name: str
-    po_value: Optional[str]
-    coc_value: Optional[str]
-    po_raw_value: Optional[str] = None
-    coc_raw_value: Optional[str] = None
+    po_value: str | None
+    coc_value: str | None
+    po_raw_value: str | None = None
+    coc_raw_value: str | None = None
     comparison_type: str = "exact"
     explanation: str = ""
-    po_citation: Optional[dict[str, Any]] = None
-    coc_citation: Optional[dict[str, Any]] = None
+    po_citation: dict[str, Any] | None = None
+    coc_citation: dict[str, Any] | None = None
     low_confidence_flag: bool = False
     status: str = "OPEN"
-    resolution_action: Optional[str] = None
-    resolution_notes: Optional[str] = None
-    resolved_by: Optional[str] = None
-    resolved_at: Optional[datetime] = None
+    resolution_action: str | None = None
+    resolution_notes: str | None = None
+    resolved_by: str | None = None
+    resolved_at: datetime | None = None
 
 
 class FakeDiscrepancyRepo:
@@ -231,14 +231,14 @@ class FakeDiscrepancyRepo:
         *,
         job_id: UUID,
         field_name: str,
-        po_value: Optional[str],
-        coc_value: Optional[str],
-        po_raw_value: Optional[str],
-        coc_raw_value: Optional[str],
+        po_value: str | None,
+        coc_value: str | None,
+        po_raw_value: str | None,
+        coc_raw_value: str | None,
         comparison_type: str,
         explanation: str,
-        po_citation: Optional[dict[str, Any]] = None,
-        coc_citation: Optional[dict[str, Any]] = None,
+        po_citation: dict[str, Any] | None = None,
+        coc_citation: dict[str, Any] | None = None,
         low_confidence_flag: bool = False,
     ) -> UUID:
         did = uuid4()
@@ -258,10 +258,10 @@ class FakeDiscrepancyRepo:
         )
         return did
 
-    async def get(self, discrepancy_id: UUID) -> Optional[_DiscrepancyState]:
+    async def get(self, discrepancy_id: UUID) -> _DiscrepancyState | None:
         return self.discrepancies.get(discrepancy_id)
 
-    async def get_by_field_result(self, result_id: UUID) -> Optional[_DiscrepancyState]:
+    async def get_by_field_result(self, result_id: UUID) -> _DiscrepancyState | None:
         link = self._result_links.get(result_id)
         if link is None:
             return None
@@ -289,7 +289,7 @@ class FakeDiscrepancyRepo:
         d.resolution_action = action
         d.resolution_notes = notes
         d.resolved_by = resolved_by
-        d.resolved_at = datetime.now(timezone.utc)
+        d.resolved_at = datetime.now(UTC)
 
     async def list_open(self, job_id: UUID) -> list[_DiscrepancyState]:
         return sorted(
@@ -301,14 +301,14 @@ class FakeDiscrepancyRepo:
 @dataclass
 class _FailureState:
     failure_id: UUID
-    job_id: Optional[UUID]
+    job_id: UUID | None
     raw_response: dict[str, Any]
-    schema_version: Optional[str]
+    schema_version: str | None
     error_message: str
     retry_count: int = 0
-    triaged_at: Optional[datetime] = None
-    triaged_by: Optional[str] = None
-    triage_notes: Optional[str] = None
+    triaged_at: datetime | None = None
+    triaged_by: str | None = None
+    triage_notes: str | None = None
     # Monotonic insertion counter — used by ``list_unfixed`` to mimic
     # ``created_at ASC`` ordering without faking timestamps. Oldest rows
     # get smaller values.
@@ -331,9 +331,9 @@ class FakeExtractionFailureRepo:
     async def create(
         self,
         *,
-        job_id: Optional[UUID],
+        job_id: UUID | None,
         raw_response: dict[str, Any],
-        schema_version: Optional[str],
+        schema_version: str | None,
         error_message: str,
     ) -> UUID:
         fid = uuid4()
@@ -348,7 +348,7 @@ class FakeExtractionFailureRepo:
         self._next_seq += 1
         return fid
 
-    async def get(self, failure_id: UUID) -> Optional[_FailureState]:
+    async def get(self, failure_id: UUID) -> _FailureState | None:
         return self.failures.get(failure_id)
 
     async def list_unfixed(self, limit: int = 50) -> list[_FailureState]:
@@ -367,12 +367,12 @@ class FakeExtractionFailureRepo:
         failure_id: UUID,
         *,
         triaged_by: str,
-        notes: Optional[str] = None,
+        notes: str | None = None,
     ) -> None:
         row = self.failures.get(failure_id)
         if row is None:
             return
-        row.triaged_at = datetime.now(timezone.utc)
+        row.triaged_at = datetime.now(UTC)
         row.triaged_by = triaged_by
         row.triage_notes = notes
 
@@ -384,10 +384,10 @@ class FakeAuditRepo:
     async def insert(
         self,
         *,
-        job_id: Optional[UUID],
+        job_id: UUID | None,
         actor: str,
         action: str,
-        payload: Optional[dict[str, Any]] = None,
+        payload: dict[str, Any] | None = None,
     ) -> None:
         self.events.append(
             {

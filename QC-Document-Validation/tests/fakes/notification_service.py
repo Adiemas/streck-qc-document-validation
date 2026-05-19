@@ -5,7 +5,7 @@ SMTP or Graph. Use this whenever tests need to verify notification routing.
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from app.services.notifications import FailedFieldInfo, INotificationService
 
@@ -22,8 +22,8 @@ class FakeNotificationService(INotificationService):
         *,
         job_id: str,
         lot_number: str,
-        product_code: Optional[str] = None,
-        submitted_by: Optional[str] = None,
+        product_code: str | None = None,
+        submitted_by: str | None = None,
         failed_fields: list[FailedFieldInfo],
     ) -> None:
         self.failure_alerts.append(
@@ -45,8 +45,8 @@ class FakeNotificationService(INotificationService):
         reviewer: str,
         original_status: str,
         action: str,
-        po_value: Optional[str] = None,
-        coc_value: Optional[str] = None,
+        po_value: str | None = None,
+        coc_value: str | None = None,
         notes: str,
     ) -> None:
         self.override_alerts.append(

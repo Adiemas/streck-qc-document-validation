@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional
 
 import structlog
 
@@ -31,8 +30,8 @@ class FailedFieldInfo:
     """One failed field, ready to render into an email body."""
 
     field_name: str
-    po_value: Optional[str]
-    coc_value: Optional[str]
+    po_value: str | None
+    coc_value: str | None
 
 
 # ============================================================
@@ -49,8 +48,8 @@ class INotificationService(ABC):
         *,
         job_id: str,
         lot_number: str,
-        product_code: Optional[str] = None,
-        submitted_by: Optional[str] = None,
+        product_code: str | None = None,
+        submitted_by: str | None = None,
         failed_fields: list[FailedFieldInfo],
     ) -> None:
         """Fired when a verification job moves to FAILED."""
@@ -65,8 +64,8 @@ class INotificationService(ABC):
         reviewer: str,
         original_status: str,
         action: str,
-        po_value: Optional[str] = None,
-        coc_value: Optional[str] = None,
+        po_value: str | None = None,
+        coc_value: str | None = None,
         notes: str,
     ) -> None:
         """Fired when a reviewer resolves a previously failed field."""
@@ -90,8 +89,8 @@ class StubNotificationService(INotificationService):
         *,
         job_id: str,
         lot_number: str,
-        product_code: Optional[str] = None,
-        submitted_by: Optional[str] = None,
+        product_code: str | None = None,
+        submitted_by: str | None = None,
         failed_fields: list[FailedFieldInfo],
     ) -> None:
         log.info(
@@ -113,8 +112,8 @@ class StubNotificationService(INotificationService):
         reviewer: str,
         original_status: str,
         action: str,
-        po_value: Optional[str] = None,
-        coc_value: Optional[str] = None,
+        po_value: str | None = None,
+        coc_value: str | None = None,
         notes: str,
     ) -> None:
         log.info(
@@ -153,7 +152,7 @@ class OutlookGraphNotificationService(INotificationService):
     def __init__(
         self,
         *,
-        graph_client: "GraphMailClient",
+        graph_client: GraphMailClient,
         recipients: list[str],
         app_base_url: str,
     ) -> None:
@@ -170,8 +169,8 @@ class OutlookGraphNotificationService(INotificationService):
         *,
         job_id: str,
         lot_number: str,
-        product_code: Optional[str] = None,
-        submitted_by: Optional[str] = None,
+        product_code: str | None = None,
+        submitted_by: str | None = None,
         failed_fields: list[FailedFieldInfo],
     ) -> None:
         subject = f"[Streck QC] Verification FAILED — Lot #{lot_number}"
@@ -203,8 +202,8 @@ class OutlookGraphNotificationService(INotificationService):
         reviewer: str,
         original_status: str,
         action: str,
-        po_value: Optional[str] = None,
-        coc_value: Optional[str] = None,
+        po_value: str | None = None,
+        coc_value: str | None = None,
         notes: str,
     ) -> None:
         subject = f"[Streck QC] Override recorded — Lot #{lot_number}"
@@ -254,8 +253,8 @@ class OutlookGraphNotificationService(INotificationService):
         *,
         job_id: str,
         lot_number: str,
-        product_code: Optional[str],
-        submitted_by: Optional[str],
+        product_code: str | None,
+        submitted_by: str | None,
         failed_fields: list[FailedFieldInfo],
     ) -> str:
         field_lines = "\n".join(
@@ -287,8 +286,8 @@ class OutlookGraphNotificationService(INotificationService):
         reviewer: str,
         original_status: str,
         action: str,
-        po_value: Optional[str],
-        coc_value: Optional[str],
+        po_value: str | None,
+        coc_value: str | None,
         notes: str,
     ) -> str:
         return (
@@ -323,7 +322,7 @@ if TYPE_CHECKING:
 # ============================================================
 
 
-def build_notification_service(settings: "Settings") -> INotificationService:
+def build_notification_service(settings: Settings) -> INotificationService:
     """Return the V1 stub or V2 Graph impl based on ``settings``.
 
     Wired from ``app/main.py`` lifespan. Defaults to the stub (V1) so the

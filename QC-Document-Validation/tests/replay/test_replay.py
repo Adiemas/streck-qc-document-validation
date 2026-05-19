@@ -18,7 +18,6 @@ import pytest
 from app.models.extraction import CrossDocumentExtraction
 from app.services.validation import ValidationEngine
 
-
 FIXTURES_DIR = Path("tests/fixtures")
 FIXTURES = sorted(
     p for p in FIXTURES_DIR.iterdir()

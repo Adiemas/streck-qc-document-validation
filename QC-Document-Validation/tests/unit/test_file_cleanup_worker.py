@@ -11,7 +11,7 @@ we're asserting on have occurred.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -24,7 +24,7 @@ from tests.fakes.anthropic import FakeAnthropicClient, FakeFile
 
 def _ts(days_ago: float) -> float:
     """Helper: Unix timestamp ``days_ago`` days before now."""
-    return (datetime.now(tz=timezone.utc) - timedelta(days=days_ago)).timestamp()
+    return (datetime.now(tz=UTC) - timedelta(days=days_ago)).timestamp()
 
 
 async def _stop_after(stop_event: asyncio.Event, predicate, timeout: float = 2.0):

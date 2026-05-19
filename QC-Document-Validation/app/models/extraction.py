@@ -24,12 +24,11 @@ Hard invariants encoded here:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 from app.models.enums import ComparisonType, FieldStatus, ResolutionAction
-
 
 # ============================================================
 # Core extraction primitives
@@ -52,8 +51,8 @@ class Citation(BaseModel):
             "display and for locating the region on the page in the highlight viewer."
         )
     )
-    quote_start_char: Optional[int] = Field(default=None)
-    quote_end_char: Optional[int] = Field(default=None)
+    quote_start_char: int | None = Field(default=None)
+    quote_end_char: int | None = Field(default=None)
 
 
 class ExtractedField(BaseModel):
@@ -66,13 +65,13 @@ class ExtractedField(BaseModel):
     """
 
     field_name: str = Field(description="Stable identifier (e.g., 'expiration_date')")
-    value: Optional[str] = Field(description="Normalized form. None if absent on the document.")
-    raw_value_seen: Optional[str] = Field(
+    value: str | None = Field(description="Normalized form. None if absent on the document.")
+    raw_value_seen: str | None = Field(
         default=None,
         description="Verbatim PDF text. Always preserved; never modified.",
     )
     confidence: float = Field(ge=0.0, le=1.0, description="Claude's self-reported confidence.")
-    citation: Optional[Citation] = Field(default=None)
+    citation: Citation | None = Field(default=None)
 
 
 # ============================================================
@@ -92,7 +91,7 @@ class ProductionOrderExtraction(BaseModel):
     quantity_produced: ExtractedField
     unit_of_measure: ExtractedField
     po_number: ExtractedField
-    customer_name: Optional[ExtractedField] = None
+    customer_name: ExtractedField | None = None
 
 
 class COCExtraction(BaseModel):
@@ -107,7 +106,7 @@ class COCExtraction(BaseModel):
     quantity_produced: ExtractedField
     unit_of_measure: ExtractedField
     customer_name: ExtractedField
-    po_number_reference: Optional[ExtractedField] = Field(
+    po_number_reference: ExtractedField | None = Field(
         default=None,
         description="COC may reference the PO number with prefix/suffix conventions",
     )
@@ -120,7 +119,7 @@ class CrossDocumentExtraction(BaseModel):
 
     production_order: ProductionOrderExtraction
     coc: COCExtraction
-    extraction_notes: Optional[str] = Field(default=None)
+    extraction_notes: str | None = Field(default=None)
 
 
 # ============================================================
@@ -133,14 +132,14 @@ class FieldResult(BaseModel):
 
     field_name: str
     status: FieldStatus
-    po_value: Optional[str] = None
-    coc_value: Optional[str] = None
-    po_raw_value: Optional[str] = None
-    coc_raw_value: Optional[str] = None
+    po_value: str | None = None
+    coc_value: str | None = None
+    po_raw_value: str | None = None
+    coc_raw_value: str | None = None
     comparison_type: ComparisonType
     explanation: str
-    po_citation: Optional[Citation] = None
-    coc_citation: Optional[Citation] = None
+    po_citation: Citation | None = None
+    coc_citation: Citation | None = None
     low_confidence_flag: bool = False
 
 
@@ -169,12 +168,12 @@ class VerificationJob(BaseModel):
     status: str  # PENDING, EXTRACTING, ..., PASSED, FAILED, RESOLVED, CANCELLED
     submitted_by: str
     submitted_at: datetime
-    completed_at: Optional[datetime] = None
-    lot_number: Optional[str] = None
-    po_number: Optional[str] = None
+    completed_at: datetime | None = None
+    lot_number: str | None = None
+    po_number: str | None = None
     po_blob_url: str
     coc_blob_url: str
-    error_message: Optional[str] = None
+    error_message: str | None = None
     retry_count: int = 0
 
 
@@ -184,18 +183,18 @@ class Discrepancy(BaseModel):
     discrepancy_id: str
     job_id: str
     field_name: str
-    po_value: Optional[str]
-    coc_value: Optional[str]
+    po_value: str | None
+    coc_value: str | None
     comparison_type: ComparisonType
     explanation: str
-    po_citation: Optional[Citation] = None
-    coc_citation: Optional[Citation] = None
+    po_citation: Citation | None = None
+    coc_citation: Citation | None = None
     low_confidence_flag: bool = False
     status: str = "OPEN"
-    resolution_action: Optional[ResolutionAction] = None
-    resolution_notes: Optional[str] = None
-    resolved_by: Optional[str] = None
-    resolved_at: Optional[datetime] = None
+    resolution_action: ResolutionAction | None = None
+    resolution_notes: str | None = None
+    resolved_by: str | None = None
+    resolved_at: datetime | None = None
     created_at: datetime
 
 
@@ -203,7 +202,7 @@ class AuditEvent(BaseModel):
     """Append-only audit log entry."""
 
     audit_id: int
-    job_id: Optional[str]
+    job_id: str | None
     actor: str
     action: str
     payload: dict[str, Any]

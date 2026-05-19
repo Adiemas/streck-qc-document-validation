@@ -103,6 +103,7 @@ def test_extract_from_json_runs_without_api(runner: CliRunner, tmp_path: Path):
     import io
 
     import pymupdf
+
     from tests.unit.builders import build_extraction
 
     # Synthesize tiny PDFs

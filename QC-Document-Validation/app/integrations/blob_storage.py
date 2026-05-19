@@ -38,7 +38,7 @@ class BlobStore:
         self._svc = service_client
 
     @classmethod
-    def from_connection_string(cls, conn: str) -> "BlobStore":
+    def from_connection_string(cls, conn: str) -> BlobStore:
         return cls(BlobServiceClient.from_connection_string(conn))
 
     async def ensure_containers(self) -> None:

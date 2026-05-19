@@ -5,7 +5,7 @@ The service is async to play with the rest of the request pipeline.
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -28,10 +28,10 @@ class AuditService:
 
     async def record(
         self,
-        job_id: Optional[UUID],
+        job_id: UUID | None,
         actor: str,
         action: str,
-        payload: Optional[dict[str, Any]] = None,
+        payload: dict[str, Any] | None = None,
     ) -> None:
         await self._repo.insert(
             job_id=job_id,

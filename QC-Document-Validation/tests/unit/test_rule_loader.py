@@ -13,7 +13,6 @@ import yaml
 
 from app.services.rule_loader import RuleLoader, RuleValidationError
 
-
 # ============================================================
 # Fixtures
 # ============================================================

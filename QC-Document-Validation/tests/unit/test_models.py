@@ -10,15 +10,14 @@ import pytest
 
 from app.models.enums import ComparisonType, FieldStatus, ResolutionAction
 from app.models.extraction import (
-    COCExtraction,
     Citation,
+    COCExtraction,
     CrossDocumentExtraction,
     ExtractedField,
     FieldResult,
     ProductionOrderExtraction,
     ValidationReport,
 )
-
 
 # ============================================================
 # Helpers

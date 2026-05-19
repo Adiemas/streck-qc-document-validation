@@ -29,8 +29,8 @@ This service is stateless: instantiate freely per request.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import pymupdf
 
@@ -42,7 +42,6 @@ from app.models.extraction import (
     FieldResult,
     ValidationReport,
 )
-
 
 # --------------------------------------------------------------------------- #
 # Layout constants — kept here so future tweaks are one-stop.
@@ -207,7 +206,7 @@ class ReportWriter:
         # Footer hint
         page.insert_text(
             (_MARGIN_X, _PAGE_H - 36),
-            "Generated " + _fmt_dt(datetime.now(timezone.utc)) + ".  "
+            "Generated " + _fmt_dt(datetime.now(UTC)) + ".  "
             "PO is the source of truth; COC is being verified.",
             fontname=_FONT,
             fontsize=8,
@@ -371,14 +370,14 @@ def _job_id_str(job: Any) -> str:
     return "—"
 
 
-def _fmt_dt(dt: Optional[datetime]) -> str:
+def _fmt_dt(dt: datetime | None) -> str:
     if dt is None:
         return "—"
     if isinstance(dt, datetime):
         # Always render in UTC for audit clarity
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     return str(dt)
 
 
@@ -448,7 +447,7 @@ def _estimate_field_block_height(fr: FieldResult) -> float:
     return h
 
 
-def _wrap_text_height(text: Optional[str], *, fontsize: float, line_h: float = 12.0) -> float:
+def _wrap_text_height(text: str | None, *, fontsize: float, line_h: float = 12.0) -> float:
     """Estimate the height needed to lay `text` out as wrapped lines in
     `_TEXT_W` at `fontsize`. Conservative — overestimates slightly so we
     don't clip.
@@ -510,9 +509,9 @@ def _draw_field_section(page: pymupdf.Page, fr: FieldResult, y: float) -> float:
 def _draw_doc_value_block(
     page: pymupdf.Page,
     label: str,
-    value: Optional[str],
-    raw: Optional[str],
-    citation: Optional[Citation],
+    value: str | None,
+    raw: str | None,
+    citation: Citation | None,
     y: float,
 ) -> float:
     page.insert_text(
@@ -562,7 +561,7 @@ def _draw_doc_value_block(
 
 def _draw_wrapped(
     page: pymupdf.Page,
-    text: Optional[str],
+    text: str | None,
     y: float,
     *,
     fontsize: float,

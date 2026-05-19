@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pymupdf
@@ -30,7 +30,6 @@ from app.models.extraction import (
 )
 from app.services.report_writer import ReportWriter
 from tests.unit.builders import build_extraction
-
 
 # --------------------------------------------------------------------------- #
 # Helpers
@@ -52,8 +51,8 @@ class _FakeJob:
         self.job_id = job_id
         self.status = status
         self.submitted_by = submitted_by
-        self.submitted_at = datetime(2026, 5, 19, 12, 0, 0, tzinfo=timezone.utc)
-        self.completed_at = datetime(2026, 5, 19, 12, 0, 30, tzinfo=timezone.utc)
+        self.submitted_at = datetime(2026, 5, 19, 12, 0, 0, tzinfo=UTC)
+        self.completed_at = datetime(2026, 5, 19, 12, 0, 30, tzinfo=UTC)
         self.lot_number = lot_number
         self.po_number = po_number
 
@@ -129,7 +128,7 @@ def _make_validation_report(job_id: str) -> ValidationReport:
         fields_passed=1,
         fields_failed=1,
         fields_with_low_confidence=0,
-        validated_at=datetime(2026, 5, 19, 12, 0, 30, tzinfo=timezone.utc),
+        validated_at=datetime(2026, 5, 19, 12, 0, 30, tzinfo=UTC),
     )
 
 

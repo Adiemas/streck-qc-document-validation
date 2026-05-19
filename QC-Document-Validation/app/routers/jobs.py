@@ -11,7 +11,7 @@ Both routes are thin HTTP <-> service translators. Heavy lifting lives in
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -137,7 +137,7 @@ async def request_reissue(
         )
 
     marked_count = len(open_discrepancies)
-    recorded_at = datetime.now(timezone.utc)
+    recorded_at = datetime.now(UTC)
 
     await audit.record(
         job_id=job_id,

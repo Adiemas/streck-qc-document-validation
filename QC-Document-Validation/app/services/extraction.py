@@ -17,9 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
 import structlog
@@ -193,7 +192,7 @@ class ExtractionService:
                 fields_passed=0,
                 fields_failed=0,
                 fields_with_low_confidence=0,
-                validated_at=datetime.now(timezone.utc),
+                validated_at=datetime.now(UTC),
             )
         except Exception as exc:
             # P2.D.3: Transient-error retry counter + DLQ.
@@ -258,7 +257,7 @@ class ExtractionService:
                     fields_passed=0,
                     fields_failed=0,
                     fields_with_low_confidence=0,
-                    validated_at=datetime.now(timezone.utc),
+                    validated_at=datetime.now(UTC),
                 )
             # Under the cap — re-raise so the worker requeues via DLQ
             # (which today is the requeue path).

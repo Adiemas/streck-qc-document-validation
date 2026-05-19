@@ -14,8 +14,7 @@ concurrent FastAPI requests don't race the dict update.
 from __future__ import annotations
 
 import threading
-from typing import Iterable, Mapping
-
+from collections.abc import Iterable, Mapping
 
 _LabelTuple = tuple[tuple[str, str], ...]
 

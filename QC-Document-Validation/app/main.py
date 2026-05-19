@@ -32,9 +32,9 @@ async def lifespan(app: FastAPI):
     from app.db import create_engine_and_sessionmaker
     from app.integrations.anthropic_client import AnthropicClient
     from app.integrations.blob_storage import BlobStore
+    from app.services.metrics import MetricsRegistry
     from app.services.notifications import build_notification_service
     from app.services.rule_loader import RuleLoader
-    from app.services.metrics import MetricsRegistry
     from app.services.validation import ValidationEngine
     from app.workers.queue import build_job_queue
 

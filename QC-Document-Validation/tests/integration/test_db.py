@@ -204,7 +204,7 @@ class TestFieldResultRepo:
 
 
 class TestDiscrepancyRepo:
-    async def _seed_job(self, session) -> "tuple":
+    async def _seed_job(self, session) -> tuple:
         repo = JobRepo(session)
         job_id = uuid4()
         await repo.create(

@@ -18,7 +18,6 @@ from app.services.notifications import (
     OutlookGraphNotificationService,
 )
 
-
 # ============================================================
 # Fake GraphMailClient — captures send_mail args
 # ============================================================

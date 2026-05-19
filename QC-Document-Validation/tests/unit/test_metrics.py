@@ -19,7 +19,6 @@ from app.dependencies import get_metrics_registry
 from app.routers import metrics as metrics_router
 from app.services.metrics import MetricsRegistry
 
-
 # =============================================================================
 # Pure registry
 # =============================================================================

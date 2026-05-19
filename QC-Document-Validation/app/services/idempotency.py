@@ -25,8 +25,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 
@@ -48,7 +47,7 @@ class IdempotencyStore(ABC):
     """
 
     @abstractmethod
-    async def get(self, key: str) -> Optional[IdempotencyEntry]:
+    async def get(self, key: str) -> IdempotencyEntry | None:
         """Return the entry for ``key``, or ``None`` if unknown."""
 
     @abstractmethod
@@ -78,18 +77,18 @@ class InMemoryIdempotencyStore(IdempotencyStore):
     def __init__(self) -> None:
         self._entries: dict[str, IdempotencyEntry] = {}
 
-    async def get(self, key: str) -> Optional[IdempotencyEntry]:
+    async def get(self, key: str) -> IdempotencyEntry | None:
         return self._entries.get(key)
 
     async def put(self, key: str, fingerprint: str, job_id: UUID) -> None:
         self._entries[key] = IdempotencyEntry(
             fingerprint=fingerprint,
             job_id=job_id,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
 
     async def prune_older_than(self, delta: timedelta) -> int:
-        cutoff = datetime.now(timezone.utc) - delta
+        cutoff = datetime.now(UTC) - delta
         stale = [k for k, e in self._entries.items() if e.created_at < cutoff]
         for k in stale:
             del self._entries[k]

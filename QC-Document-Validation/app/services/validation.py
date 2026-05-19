@@ -15,9 +15,9 @@ field is a YAML edit + schema update, never a code change here.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any
 
 from app.models.enums import ComparisonType, FieldStatus
 from app.models.extraction import (
@@ -31,7 +31,6 @@ from app.services.normalization import (
     normalize_numeric,
     normalize_string,
 )
-
 
 # COC schema renames a few conceptual fields (docs/01 §2.2). The validation
 # rules in config/validation_rules.yaml use the conceptual name (`po_number`);
@@ -85,7 +84,7 @@ class ValidationEngine:
             fields_passed=passed,
             fields_failed=failed,
             fields_with_low_confidence=low_conf,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
 
     # ------------------------------------------------------------------ #
@@ -95,8 +94,8 @@ class ValidationEngine:
     def _compare(
         self,
         rule: dict[str, Any],
-        po_field: Optional[dict[str, Any]],
-        coc_field: Optional[dict[str, Any]],
+        po_field: dict[str, Any] | None,
+        coc_field: dict[str, Any] | None,
         confidence_threshold: float,
     ) -> FieldResult:
         field_name = rule["field"]
@@ -159,8 +158,8 @@ class ValidationEngine:
         field_name: str,
         comparison: ComparisonType,
         missing_on: str,
-        po_field: Optional[dict[str, Any]],
-        coc_field: Optional[dict[str, Any]],
+        po_field: dict[str, Any] | None,
+        coc_field: dict[str, Any] | None,
     ) -> FieldResult:
         return FieldResult(
             field_name=field_name,

@@ -26,8 +26,8 @@ from __future__ import annotations
 
 import asyncio
 import signal
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import structlog
 
@@ -36,7 +36,7 @@ from app.config import settings
 log = structlog.get_logger()
 
 
-def _coerce_created_at(value: Any) -> Optional[datetime]:
+def _coerce_created_at(value: Any) -> datetime | None:
     """Best-effort: turn an SDK file's ``created_at`` into a tz-aware datetime.
 
     Different SDK versions expose this as either a Unix timestamp
@@ -48,10 +48,10 @@ def _coerce_created_at(value: Any) -> Optional[datetime]:
     if value is None:
         return None
     if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
     if isinstance(value, (int, float)):
         try:
-            return datetime.fromtimestamp(float(value), tz=timezone.utc)
+            return datetime.fromtimestamp(float(value), tz=UTC)
         except (OverflowError, OSError, ValueError):
             return None
     if isinstance(value, str):
@@ -63,7 +63,7 @@ def _coerce_created_at(value: Any) -> Optional[datetime]:
             parsed = datetime.fromisoformat(s)
         except ValueError:
             return None
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     return None
 
 
@@ -72,7 +72,7 @@ async def run_file_cleanup_loop(
     *,
     max_age_days: int,
     interval_seconds: float,
-    stop_event: Optional[asyncio.Event] = None,
+    stop_event: asyncio.Event | None = None,
 ) -> None:
     """Pure async loop: list Files → delete those older than cut-off → sleep.
 
@@ -112,7 +112,7 @@ async def run_file_cleanup_loop(
         # instead of waiting out the full interval.
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # Normal path: interval elapsed without a stop signal.
             pass
 
@@ -121,7 +121,7 @@ async def run_file_cleanup_loop(
 
 async def _run_tick(anthropic_client, *, max_age_days: int) -> None:
     """One sweep: list-then-delete. Isolated for clarity + testability."""
-    cutoff = datetime.now(tz=timezone.utc) - timedelta(days=max_age_days)
+    cutoff = datetime.now(tz=UTC) - timedelta(days=max_age_days)
     try:
         files = await anthropic_client.list_files()
     except Exception as exc:  # noqa: BLE001 — retry on next tick

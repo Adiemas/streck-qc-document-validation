@@ -19,7 +19,6 @@ import asyncio
 import json
 from abc import ABC, abstractmethod
 from collections import deque
-from typing import Optional
 from uuid import UUID
 
 import structlog
@@ -32,7 +31,7 @@ class JobQueue(ABC):
     async def enqueue(self, job_id: UUID) -> None: ...
 
     @abstractmethod
-    async def dequeue(self, timeout: float = 5.0) -> Optional[UUID]: ...
+    async def dequeue(self, timeout: float = 5.0) -> UUID | None: ...
 
     @abstractmethod
     async def send_to_dlq(self, job_id: UUID, reason: str) -> None: ...
@@ -59,11 +58,11 @@ class InMemoryJobQueue(JobQueue):
         self._available.set()
         log.info("job_enqueued", job_id=str(job_id), backend="in_memory")
 
-    async def dequeue(self, timeout: float = 5.0) -> Optional[UUID]:
+    async def dequeue(self, timeout: float = 5.0) -> UUID | None:
         if not self._q:
             try:
                 await asyncio.wait_for(self._available.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return None
         if not self._q:
             return None
@@ -111,7 +110,7 @@ class RedisJobQueue(JobQueue):
         self._r = redis_client
 
     @classmethod
-    def from_url(cls, url: str) -> "RedisJobQueue":
+    def from_url(cls, url: str) -> RedisJobQueue:
         from redis.asyncio import from_url
 
         return cls(from_url(url, decode_responses=True))
@@ -120,7 +119,7 @@ class RedisJobQueue(JobQueue):
         await self._r.rpush(_QUEUE_KEY, str(job_id))
         log.info("job_enqueued", job_id=str(job_id), backend="redis")
 
-    async def dequeue(self, timeout: float = 5.0) -> Optional[UUID]:
+    async def dequeue(self, timeout: float = 5.0) -> UUID | None:
         result = await self._r.blpop(_QUEUE_KEY, timeout=int(timeout))
         if result is None:
             return None

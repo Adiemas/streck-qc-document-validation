@@ -4,7 +4,7 @@ Also GET /api/jobs?status=FAILED — list jobs needing review.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -153,7 +153,7 @@ async def get_verification_report(
         # Use the job's completed_at if present; otherwise "now" — the
         # report just needs a sane wall-clock for the cover page.
         validated_at=(
-            getattr(job, "completed_at", None) or datetime.now(timezone.utc)
+            getattr(job, "completed_at", None) or datetime.now(UTC)
         ),
     )
 

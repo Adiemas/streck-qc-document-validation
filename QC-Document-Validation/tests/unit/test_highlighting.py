@@ -5,9 +5,8 @@ import io
 from pathlib import Path
 
 import pymupdf
-import pytest
 
-from app.models.extraction import COCExtraction, Citation, ExtractedField
+from app.models.extraction import Citation, COCExtraction, ExtractedField
 from app.services.highlighting import highlight_pdf_from_extraction
 
 

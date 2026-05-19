@@ -5,7 +5,7 @@ documented in `app/services/idempotency.py`.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -28,7 +28,7 @@ async def test_put_then_get_round_trip():
     assert entry.fingerprint == "fp-1"
     assert entry.job_id == job_id
     # created_at is set to roughly now()
-    delta = datetime.now(timezone.utc) - entry.created_at
+    delta = datetime.now(UTC) - entry.created_at
     assert delta < timedelta(seconds=5)
 
 
@@ -71,7 +71,7 @@ async def test_prune_older_than_removes_old_entries():
     store._entries[stale_key] = IdempotencyEntry(  # type: ignore[attr-defined]
         fingerprint=stale_entry.fingerprint,
         job_id=stale_entry.job_id,
-        created_at=datetime.now(timezone.utc) - timedelta(hours=25),
+        created_at=datetime.now(UTC) - timedelta(hours=25),
     )
 
     removed = await store.prune_older_than(timedelta(hours=24))

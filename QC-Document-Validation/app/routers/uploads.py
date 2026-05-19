@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
@@ -38,7 +37,7 @@ def _fingerprint(po_bytes: bytes, coc_bytes: bytes) -> str:
 async def create_verification(
     po_file: UploadFile = File(..., description="Production Order PDF"),
     coc_file: UploadFile = File(..., description="Certification of Compliance PDF"),
-    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: str = Depends(get_current_user),
     blob=Depends(get_blob_store),
     job_repo=Depends(get_job_repo),

@@ -15,10 +15,9 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-import pytest
-
 import anthropic
 import httpx
+import pytest
 
 from app.integrations.anthropic_client import SchemaViolationError
 from app.models.enums import FieldStatus

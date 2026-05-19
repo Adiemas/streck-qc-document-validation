@@ -12,13 +12,12 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import Settings
+from app.workers.extraction_worker import run_worker
 from app.workers.queue import (
     InMemoryJobQueue,
     RedisJobQueue,
     build_job_queue,
 )
-from app.workers.extraction_worker import run_worker
-
 
 # ============================================================
 # In-memory queue

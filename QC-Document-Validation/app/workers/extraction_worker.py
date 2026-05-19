@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import signal
-from typing import Optional
 from uuid import UUID
 
 import structlog
@@ -30,7 +29,7 @@ async def run_worker(
     process_job,  # callable: async (job_id: UUID) -> None
     *,
     poll_timeout: float = 5.0,
-    stop_event: Optional[asyncio.Event] = None,
+    stop_event: asyncio.Event | None = None,
 ) -> None:
     """Main worker loop. Pure function over the queue and processor;
     callers wire the actual JobQueue + ExtractionService.process_job.
