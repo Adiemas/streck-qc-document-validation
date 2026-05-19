@@ -48,14 +48,15 @@ For `normalization.py`, `validation.py`, `rule_loader.py`,
 
 | Fake | Replaces | Captures |
 |---|---|---|
-| `FakeJobRepo` | `JobRepo` | All status transitions + jobs dict |
-| `FakeExtractionRunRepo` | `ExtractionRunRepo` | All inserts |
-| `FakeFieldResultRepo` | `FieldResultRepo` | All `insert_many` calls |
-| `FakeAuditRepo` | `AuditRepo` | All events |
-| `FakeNotificationService` | `INotificationService` | `failure_alerts` + `override_alerts` lists |
-| `FakeAnthropicClient` | `AnthropicClient` | uploaded/deleted/extract_calls |
-| `FakeBlobStore` | `BlobStore` | In-memory URL → bytes map |
+| `FakeJobRepo` | `JobRepo` | All status transitions + jobs dict + `_insert_seq` for newest-first ordering parity with `list(status=, limit=, offset=)` |
+| `FakeExtractionRunRepo` | `ExtractionRunRepo` | All inserts + `get_for_job` returns latest |
+| `FakeFieldResultRepo` | `FieldResultRepo` | All `insert_many` calls + `list(job_id)` returns FieldResults |
+| `FakeAuditRepo` | `AuditRepo` | All events + `list(job_id)` time-ordered |
 | `FakeDiscrepancyRepo` | `DiscrepancyRepo` | `discrepancies` dict + `bind_field_result(result_id, job_id, field_name)` helper for the join lookup |
+| `FakeExtractionFailureRepo` | `ExtractionFailureRepo` | Quarantined-failure rows for the self-heal worker (P3.B.1) |
+| `FakeNotificationService` | `INotificationService` | `failure_alerts` + `override_alerts` lists |
+| `FakeAnthropicClient` | `AnthropicClient` | uploaded/deleted/extract_calls + `list_files()` returns configurable `FakeFile` list + delete-failure injection (P2.D.4) |
+| `FakeBlobStore` | `BlobStore` | In-memory URL → bytes map |
 
 ## Fixtures (`tests/fixtures/`)
 
@@ -85,8 +86,10 @@ mismatch). Replay tests parametrize across them in `tests/replay/test_replay.py`
 ## Coverage target
 
 Per `docs/05` §19: **unit + replay should run in < 5 seconds** on a dev
-laptop. As of Phase 2 Sprint 2 we're at ~9s with 141 tests — slightly
-over target but acceptable. Profile if it climbs significantly.
+laptop. As of Wave C close-out we're at ~15s with 207 tests — over
+target but acceptable. Profile if it climbs significantly. Likely
+culprits: PyMuPDF report-writer fixtures (PDF synthesis is the slowest
+test class), self-heal worker async-loop ticks.
 
 ## Integration tier (Phase 2)
 

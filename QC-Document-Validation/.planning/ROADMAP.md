@@ -150,7 +150,7 @@ without dev intervention.
 | P3.A.3 ✅ | Plain-text email body template per docs/08 §4 + §5 | within `OutlookGraphNotificationService` | P3.A.1 | S | Failure + override emails render per spec; tested via body-render unit tests |
 | P3.A.4 | vcrpy cassette for Graph `/sendMail` (docs/08 §11.2) | `tests/contract/cassettes/graph_send_mail.yaml`, `tests/contract/test_outlook_graph.py` | P3.A.1 | S | Contract test passes in CI |
 | P3.A.5 | Live smoke-test recipe to a dedicated test mailbox | `tests/integration/test_graph_live.py` | P3.A.1 | S | Documented; manual run sends one test email |
-| P3.A.6 | Throttling / retry on Graph 429 + 5xx (docs/08 §12.3) | `app/services/notifications.py` | P3.A.1 | S | Tenacity-wrapped; max 3 retries with exp backoff |
+| P3.A.6 ✅ | Throttling / retry on Graph 429 + 5xx (docs/08 §12.3) | `app/integrations/graph_client.py` (`GraphMailClient`) | P3.A.1 | S | Tenacity-wrapped at the chokepoint; max 3 retries with exp backoff; filters on `kiota_abstractions.api_error.APIError.response_status_code` 429 + 5xx |
 | P3.A.7 | Health monitor — alert if `notification_send_failed` rate exceeds threshold (docs/08 §12.4) | observability config | P3.A.1, P5.B.* | S | Threshold alert fires in App Insights / SIEM |
 
 ## P3.B — Self-healing extraction pipeline

@@ -20,9 +20,11 @@ Compose integrations + repos + other services into a workflow.
 
 | File | What |
 |---|---|
-| `extraction.py` | `ExtractionService.process_job(job_id)` — the per-job pipeline |
+| `extraction.py` | `ExtractionService.process_job(job_id)` — the per-job pipeline; quarantines `pydantic.ValidationError` from Claude (P3.B.1) |
 | `audit.py` | `AuditService.record(...)` — append-only audit log writer |
-| `notifications.py` | `INotificationService` ABC + `StubNotificationService` (V1) |
+| `notifications.py` | `INotificationService` ABC + `StubNotificationService` (V1) + `OutlookGraphNotificationService` (V2) + `build_notification_service(settings)` factory |
+| `report_writer.py` | `ReportWriter.build_report(...)` — PyMuPDF-based PDF generator: summary + per-field detail + annotated PO/COC source pages |
+| `idempotency.py` | `IdempotencyStore` ABC + `InMemoryIdempotencyStore` — keyed by `Idempotency-Key` header + content fingerprint |
 
 **Pattern:** Constructor injection of every dependency. Test with fakes
 from `tests/fakes/`, never with mocks of the underlying SDK.
@@ -31,7 +33,8 @@ from `tests/fakes/`, never with mocks of the underlying SDK.
 class ExtractionService:
     def __init__(self, *, anthropic, blob, validator, job_repo,
                  run_repo, field_result_repo, discrepancy_repo,
-                 audit, notifications):
+                 audit, notifications,
+                 extraction_failure_repo=None):  # P3.B.1
         ...
 ```
 
@@ -42,7 +45,15 @@ class ExtractionService:
 1. status → EXTRACTING + audit `EXTRACTION_STARTED`
 2. Download both PDFs from blob storage (parallel)
 3. Upload both to Anthropic Files API (parallel)
-4. Single-call `extract_cross_document` with structured output + citations
+4. Single-call `extract_cross_document` with structured output + citations.
+   **Quarantine branch (P3.B.1):** on `SchemaViolationError` from the
+   chokepoint (Pydantic validation failure of Claude's output),
+   `_quarantine_schema_violation` writes the raw response to
+   `extraction_failures` via `ExtractionFailureRepo`, transitions
+   the job to `QUARANTINED`, audit-logs the event, and returns
+   normally so the worker doesn't DLQ. `self_heal_worker` picks
+   these up on its next tick and reprompts Claude with the validator
+   error appended.
 5. Persist `ExtractionRunRow` (raw + parsed responses, usage, latency)
 6. status → VALIDATING + run `ValidationEngine` → `ValidationReport`
 7. `FieldResultRepo.insert_many` — per-field PASS/FAIL outcomes

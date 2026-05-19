@@ -6,14 +6,14 @@
 
 | File | Wraps | Used by |
 |---|---|---|
-| `anthropic_client.py` | Anthropic SDK (Files API + structured outputs + citations) | `ExtractionService`, CLI `extract` |
+| `anthropic_client.py` | Anthropic SDK (Files API + structured outputs + citations); raises domain `SchemaViolationError` on Pydantic validation failure (P3.B.1); exposes `list_files()` for cleanup (P2.D.4) | `ExtractionService`, CLI `extract`, `file_cleanup_worker`, `self_heal_worker` |
 | `blob_storage.py` | `azure-storage-blob.aio` | Upload router, orchestrator |
+| `graph_client.py` | `msgraph-sdk` + `azure.identity.aio` (`ClientSecretCredential` / `ManagedIdentityCredential`); tenacity retry on `APIError` 429 + 5xx | `OutlookGraphNotificationService` (V2 only) |
 
 ## Future (per ROADMAP)
 
 | Planned file | Wraps | Phase |
 |---|---|---|
-| `graph_client.py` | Microsoft Graph | P3.A.1 (Outlook notifications) |
 | `service_bus_client.py` | `azure-servicebus` | P5.D.6 (prod queue) |
 | `qms_client.py` | ~~Streck QMS~~ | **DROPPED** — QMS out of scope |
 
