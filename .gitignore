@@ -18,3 +18,8 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Worktrees (for isolated parallel agent development — see skill
+# superpowers:using-git-worktrees + Agent tool's isolation: "worktree")
+.worktrees/
+worktrees/
