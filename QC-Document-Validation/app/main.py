@@ -28,6 +28,7 @@ async def lifespan(app: FastAPI):
     """Startup / shutdown hooks."""
     log.info("app_starting", env=settings.environment)
     # Lazy imports — keep module import cheap for tests that don't need them
+    from app.db import create_engine_and_sessionmaker
     from app.integrations.anthropic_client import AnthropicClient
     from app.integrations.blob_storage import BlobStore
     from app.services.notifications import StubNotificationService
@@ -37,6 +38,9 @@ async def lifespan(app: FastAPI):
     try:
         app.state.rule_loader = RuleLoader("config/validation_rules.yaml", watch=True)
         app.state.validator = ValidationEngine(app.state.rule_loader)
+        app.state.engine, app.state.session_maker = create_engine_and_sessionmaker(
+            settings.database_url
+        )
         app.state.anthropic = AnthropicClient()
         app.state.blob = BlobStore.from_connection_string(settings.azure_storage_conn)
         app.state.notifications = StubNotificationService()
@@ -58,6 +62,9 @@ async def lifespan(app: FastAPI):
     blob = getattr(app.state, "blob", None)
     if blob is not None:
         await blob.close()
+    engine = getattr(app.state, "engine", None)
+    if engine is not None:
+        await engine.dispose()
 
 
 app = FastAPI(
