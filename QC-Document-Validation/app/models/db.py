@@ -9,7 +9,7 @@ construction is wired in P5 (app.config + app.main).
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID, uuid4
 
@@ -264,7 +264,7 @@ class JobRepo:
     async def set_completed(self, job_id: UUID) -> None:
         row = await self.get(job_id)
         if row is not None:
-            row.completed_at = datetime.utcnow()
+            row.completed_at = datetime.now(timezone.utc)
             await self._s.flush()
 
 

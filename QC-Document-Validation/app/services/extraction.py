@@ -1,0 +1,202 @@
+"""Extraction orchestrator — one full verification job, end to end.
+
+This is the unit of work the worker (P6) processes. It composes the
+integrations and services into a single pipeline:
+
+  PENDING -> EXTRACTING -> VALIDATING -> PASSED | FAILED
+
+Inputs: a job_id. Side effects: DB writes, blob downloads, notification
+fire on FAIL, Anthropic Files API uploads + deletes. The orchestrator
+owns the transaction boundary around the persistence writes.
+
+Per docs/05 §11, the orchestrator is deliberately separate from the
+queue worker (P6) so the dev CLI (P7) can invoke it directly without
+going through the queue.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import structlog
+
+from app.integrations.anthropic_client import AnthropicClient
+from app.integrations.blob_storage import BlobStore
+from app.models.db import ExtractionRunRepo, FieldResultRepo, JobRepo
+from app.models.enums import FieldStatus
+from app.models.extraction import CrossDocumentExtraction, ValidationReport
+from app.services.audit import AuditService
+from app.services.notifications import FailedFieldInfo, INotificationService
+from app.services.validation import ValidationEngine
+
+log = structlog.get_logger()
+
+
+class ExtractionService:
+    """Composes the per-job pipeline.
+
+    All dependencies are injected so unit tests can substitute fakes for
+    AnthropicClient / BlobStore / repos without touching the orchestrator.
+    """
+
+    def __init__(
+        self,
+        *,
+        anthropic: AnthropicClient,
+        blob: BlobStore,
+        validator: ValidationEngine,
+        job_repo: JobRepo,
+        run_repo: ExtractionRunRepo,
+        field_result_repo: FieldResultRepo,
+        audit: AuditService,
+        notifications: INotificationService,
+        extraction_prompt_path: str = "config/prompts/extraction.md",
+    ) -> None:
+        self.anthropic = anthropic
+        self.blob = blob
+        self.validator = validator
+        self.job_repo = job_repo
+        self.run_repo = run_repo
+        self.field_result_repo = field_result_repo
+        self.audit = audit
+        self.notifications = notifications
+        self._extraction_prompt_path = extraction_prompt_path
+
+    # ------------------------------------------------------------------ #
+    # Pipeline
+    # ------------------------------------------------------------------ #
+
+    async def process_job(self, job_id: UUID) -> ValidationReport:
+        """End-to-end pipeline. Returns the ValidationReport for callers
+        that want to display it (e.g. the dev CLI).
+        """
+        await self.job_repo.update_status(job_id, "EXTRACTING")
+        await self.audit.record(job_id, "system", "EXTRACTION_STARTED")
+
+        job = await self.job_repo.get(job_id)
+        if job is None:
+            raise ValueError(f"Job {job_id} not found")
+
+        # 1. Pull PDFs from blob storage (parallel)
+        po_bytes, coc_bytes = await asyncio.gather(
+            self.blob.download(job.po_blob_url),
+            self.blob.download(job.coc_blob_url),
+        )
+
+        # 2. Upload to Anthropic Files API (parallel)
+        po_file_id, coc_file_id = await asyncio.gather(
+            self.anthropic.upload_pdf(po_bytes, "production_order.pdf"),
+            self.anthropic.upload_pdf(coc_bytes, "coc.pdf"),
+        )
+
+        # 3. Run extraction with structured output
+        t0 = time.monotonic()
+        extraction, usage = await self.anthropic.extract_cross_document(
+            po_file_id=po_file_id,
+            coc_file_id=coc_file_id,
+            extraction_prompt=self._extraction_prompt(),
+        )
+        latency_ms = int((time.monotonic() - t0) * 1000)
+
+        # 4. Persist the raw run
+        await self.run_repo.insert(
+            job_id=job_id,
+            model=usage["model"],
+            input_tokens=usage["input_tokens"],
+            output_tokens=usage["output_tokens"],
+            cache_read_tokens=usage["cache_read_tokens"],
+            cache_write_tokens=usage["cache_write_tokens"],
+            latency_ms=latency_ms,
+            raw_response=extraction.model_dump(mode="json"),
+            parsed_response=extraction.model_dump(mode="json"),
+        )
+
+        # 5. Validate
+        await self.job_repo.update_status(job_id, "VALIDATING")
+        report = self.validator.validate(extraction, job_id=str(job_id))
+
+        # 6. Persist field results
+        await self.field_result_repo.insert_many(job_id, report.field_results)
+
+        # 7. Finalize status
+        final_status = "FAILED" if report.fields_failed > 0 else "PASSED"
+        await self.job_repo.update_status(job_id, final_status)
+        await self.job_repo.set_completed(job_id)
+
+        # 8. Audit
+        await self.audit.record(
+            job_id,
+            "system",
+            "EXTRACTION_COMPLETED",
+            payload={
+                "status": final_status,
+                "fields_checked": report.fields_checked,
+                "fields_failed": report.fields_failed,
+                "latency_ms": latency_ms,
+                "usage": usage,
+            },
+        )
+
+        # 9. Notify on failure
+        if final_status == "FAILED":
+            await self._fire_failure_alert(
+                job_id=job_id,
+                extraction=extraction,
+                report=report,
+                submitted_by=job.submitted_by,
+            )
+
+        # 10. Cleanup Anthropic file_ids (best effort)
+        await asyncio.gather(
+            self.anthropic.delete_file(po_file_id),
+            self.anthropic.delete_file(coc_file_id),
+            return_exceptions=True,
+        )
+
+        log.info(
+            "job_complete",
+            job_id=str(job_id),
+            status=final_status,
+            fields_failed=report.fields_failed,
+            latency_ms=latency_ms,
+        )
+        return report
+
+    # ------------------------------------------------------------------ #
+    # Helpers
+    # ------------------------------------------------------------------ #
+
+    def _extraction_prompt(self) -> str:
+        return Path(self._extraction_prompt_path).read_text(encoding="utf-8")
+
+    async def _fire_failure_alert(
+        self,
+        *,
+        job_id: UUID,
+        extraction: CrossDocumentExtraction,
+        report: ValidationReport,
+        submitted_by: str | None,
+    ) -> None:
+        failed_fields = [
+            FailedFieldInfo(
+                field_name=r.field_name,
+                po_value=r.po_value,
+                coc_value=r.coc_value,
+            )
+            for r in report.field_results
+            if r.status == FieldStatus.FAIL
+        ]
+        try:
+            await self.notifications.send_failure_alert(
+                job_id=str(job_id),
+                lot_number=extraction.production_order.lot_number.value or "(unknown)",
+                product_code=extraction.production_order.product_code.value,
+                submitted_by=submitted_by,
+                failed_fields=failed_fields,
+            )
+        except Exception as exc:
+            # Per docs/08 §12.1: notification failures must NOT roll back the job.
+            log.error("notification_send_failed", job_id=str(job_id), error=str(exc))
