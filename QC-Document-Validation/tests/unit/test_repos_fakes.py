@@ -9,7 +9,7 @@ Real-engine round-trips live in ``tests/integration/test_db.py`` (P2.A.8).
 """
 from __future__ import annotations
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.models.enums import ComparisonType, FieldStatus
 from app.models.extraction import FieldResult
