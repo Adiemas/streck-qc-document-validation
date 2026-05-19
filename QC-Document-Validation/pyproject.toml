@@ -62,6 +62,7 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "ipython>=8.0",
+    "testcontainers[azurite]>=4.0",
 ]
 
 [project.scripts]
@@ -90,5 +91,6 @@ plugins = ["pydantic.mypy"]
 asyncio_mode = "auto"
 markers = [
     "live: requires real Anthropic API key (skipped by default)",
+    "integration: requires local infra (Docker for Azurite, Postgres, etc.) (skipped by default in `make test`)",
 ]
 testpaths = ["tests"]

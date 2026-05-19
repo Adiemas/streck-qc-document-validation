@@ -1,4 +1,4 @@
-.PHONY: dev worker test test-unit test-replay test-contract test-live cli rules-check fixtures lint typecheck clean install
+.PHONY: dev worker test test-unit test-replay test-contract test-integration test-live cli rules-check fixtures lint typecheck clean install
 
 install:
 	pip install -e ".[dev]"
@@ -11,7 +11,7 @@ worker:
 	python -m app.workers.extraction_worker
 
 test:
-	pytest tests/unit tests/replay -m "not live" -v
+	pytest tests/unit tests/replay -m "not live and not integration" -v
 
 test-unit:
 	pytest tests/unit -v
@@ -21,6 +21,9 @@ test-replay:
 
 test-contract:
 	pytest tests/contract -v
+
+test-integration:
+	pytest tests/integration -v
 
 test-live:
 	pytest -m live -v
