@@ -29,6 +29,7 @@ def client():
         get_job_queue,
         get_job_repo,
         get_notification_service,
+        get_report_writer,
         get_run_repo,
     )
     from app.main import app
@@ -60,6 +61,20 @@ def client():
 
     queue = _StubQueue()
 
+    class _FakeReportWriter:
+        """Captures the kwargs from `build_report` so tests can assert
+        the router wires the right pieces; returns canned PDF bytes so
+        the response body is plausibly a PDF."""
+
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        async def build_report(self, **kwargs) -> bytes:  # type: ignore[no-untyped-def]
+            self.calls.append(kwargs)
+            return b"%PDF-1.4 fake report bytes"
+
+    report_writer = _FakeReportWriter()
+
     app.dependency_overrides[get_job_repo] = lambda: job_repo
     app.dependency_overrides[get_run_repo] = lambda: run_repo
     app.dependency_overrides[get_field_result_repo] = lambda: fr_repo
@@ -70,6 +85,7 @@ def client():
     app.dependency_overrides[get_anthropic_client] = lambda: object()
     app.dependency_overrides[get_notification_service] = lambda: notifications
     app.dependency_overrides[get_job_queue] = lambda: queue
+    app.dependency_overrides[get_report_writer] = lambda: report_writer
 
     c = TestClient(app)
     # Stash the fakes so tests can introspect them
@@ -82,6 +98,7 @@ def client():
         "discrepancy_repo": disc_repo,
         "notifications": notifications,
         "queue": queue,
+        "report_writer": report_writer,
     }
     yield c
     app.dependency_overrides.clear()
@@ -390,3 +407,90 @@ def test_debug_trace_returns_state_when_job_exists(client: TestClient):
     body = r.json()
     assert body["job"]["id"] == job_id
     assert body["job"]["status"] == "PENDING"
+
+
+# ============================================================
+# GET /api/verifications/{id}/report.pdf  (P3.C.3)
+# ============================================================
+
+
+def _seed_job_with_extraction_run(client: TestClient) -> UUID:
+    """Helper: upload a job, then seed an ExtractionRun for it so the
+    report endpoint can rebuild the CrossDocumentExtraction.
+
+    Returns the job_id.
+    """
+    import asyncio
+
+    from tests.unit.builders import build_extraction
+
+    r = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4 PO body", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4 COC body", "application/pdf"),
+        },
+    )
+    assert r.status_code == 202
+    job_id = UUID(r.json()["job_id"])
+
+    extraction = build_extraction()
+    parsed = extraction.model_dump(mode="json")
+    asyncio.run(
+        client.fakes["run_repo"].insert(
+            job_id=job_id,
+            model="claude-opus-4-5",
+            input_tokens=10_000,
+            output_tokens=2_500,
+            cache_read_tokens=8_000,
+            cache_write_tokens=2_000,
+            latency_ms=5_400,
+            raw_response=parsed,
+            parsed_response=parsed,
+        )
+    )
+    return job_id
+
+
+def test_get_verification_report_streams_pdf(client: TestClient):
+    """Returns 200 with PDF body + correct headers."""
+    job_id = _seed_job_with_extraction_run(client)
+
+    r = client.get(f"/api/verifications/{job_id}/report.pdf")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert "attachment" in r.headers.get("content-disposition", "")
+    assert f"verification-{job_id}.pdf" in r.headers.get("content-disposition", "")
+    assert r.content.startswith(b"%PDF-")
+
+    # Verify the writer was invoked with the wired-up pieces.
+    calls = client.fakes["report_writer"].calls
+    assert len(calls) == 1
+    kwargs = calls[0]
+    assert "job" in kwargs
+    assert "validation_report" in kwargs
+    assert "extraction" in kwargs
+    assert kwargs["po_pdf_bytes"] == b"%PDF-1.4 PO body"
+    assert kwargs["coc_pdf_bytes"] == b"%PDF-1.4 COC body"
+
+
+def test_get_verification_report_404_when_no_job(client: TestClient):
+    """Unknown job_id → 404."""
+    r = client.get(f"/api/verifications/{uuid4()}/report.pdf")
+    assert r.status_code == 404
+
+
+def test_get_verification_report_404_when_no_extraction_run(client: TestClient):
+    """Job exists but never produced an ExtractionRun → 404 with explanatory body."""
+    # Upload but skip the extraction-run seed.
+    r = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4", "application/pdf"),
+        },
+    )
+    job_id = r.json()["job_id"]
+    r2 = client.get(f"/api/verifications/{job_id}/report.pdf")
+    assert r2.status_code == 404
+    assert "extraction" in r2.json()["detail"].lower()

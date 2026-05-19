@@ -88,6 +88,17 @@ def get_validation_engine(request: Request):
     return eng
 
 
+def get_report_writer():
+    """Provider for the PDF verification-report writer (P3.C.3).
+
+    The writer is stateless, so a fresh instance per request is fine.
+    Tests override this with a fake that captures calls and returns
+    canned bytes.
+    """
+    from app.services.report_writer import ReportWriter
+    return ReportWriter()
+
+
 # --------------------------------------------------------------------- #
 # Integration providers
 # --------------------------------------------------------------------- #
