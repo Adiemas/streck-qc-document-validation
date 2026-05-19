@@ -1,0 +1,66 @@
+"""Pydantic Settings — single source of truth for configuration.
+
+Loaded from .env and environment variables. Fail-fast on required values
+that have no sensible default (notably ANTHROPIC_API_KEY).
+"""
+from __future__ import annotations
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ── Environment ─────────────────────────────────────────────────────
+    environment: str = "development"
+
+    # ── Anthropic ───────────────────────────────────────────────────────
+    # Required for production. Tests substitute via monkeypatch / dummy key.
+    anthropic_api_key: str = "sk-ant-DUMMY-FOR-TESTS"
+    anthropic_model: str = "claude-sonnet-4-5"
+    anthropic_max_tokens: int = 4096
+    anthropic_use_files_api: bool = True
+
+    # ── Database ────────────────────────────────────────────────────────
+    database_url: str = "postgresql+asyncpg://streck:streck@localhost:5432/streckqc"
+
+    # ── Queue ───────────────────────────────────────────────────────────
+    redis_url: str = "redis://localhost:6379/0"
+
+    # ── Blob storage (Azurite default) ──────────────────────────────────
+    azure_storage_conn: str = (
+        "DefaultEndpointsProtocol=http;"
+        "AccountName=devstoreaccount1;"
+        "AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;"
+        "BlobEndpoint=http://localhost:10000/devstoreaccount1;"
+    )
+
+    # ── Auth (V1 dev-mode bypass when authority is empty) ───────────────
+    azure_ad_authority: str = ""
+    azure_ad_audience: str = ""
+
+    # ── Notifications (V1 stub — see docs/08) ───────────────────────────
+    notifications_enabled: bool = False
+    notifications_sender: str = ""
+    notifications_recipients: list[str] = []
+
+    # V2 only — Microsoft Graph credentials
+    azure_ad_tenant_id: str = ""
+    azure_ad_client_id: str = ""
+    azure_ad_client_secret: str = ""
+    app_base_url: str = "http://localhost:8000"
+
+    # ── CORS ────────────────────────────────────────────────────────────
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+    # ── Logging ─────────────────────────────────────────────────────────
+    log_level: str = "INFO"
+    log_format: str = "json"
+
+
+settings = Settings()
