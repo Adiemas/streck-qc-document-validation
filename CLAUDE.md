@@ -128,9 +128,10 @@ make dev               # docker-compose up (postgres, redis, azurite) + uvicorn 
 make worker            # python -m app.workers.extraction_worker
 
 # Tests
-make test              # unit + replay (sub-5s, no API calls)
+make test              # unit + replay (~9s, no Docker, no API key)
 make test-replay       # replay tests only
 make test-contract     # vcrpy-recorded Anthropic + Graph calls
+make test-integration  # Azurite + Postgres testcontainers (needs Docker)
 make test-live         # pytest -m live  (real API, costs money)
 
 # Dev CLI

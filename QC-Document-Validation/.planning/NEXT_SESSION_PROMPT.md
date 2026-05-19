@@ -3,302 +3,269 @@
 Copy/paste the block below into a new Claude Code session opened at the
 repo root: `C:\Users\ethan\AIEngineering\streck-QC-Document-Validation\`
 
+This session enters **Phase 3 (V2 features — Outlook, self-heal, PDF
+reports)** while a parallel track closes the remaining Phase 2 items.
+The dominant working pattern is **agent-cadence parallelism**: every
+session is a sequence of waves, each wave dispatches 3-5 background
+agents on non-overlapping file scopes, verification agents close each
+wave before the next dispatches.
+
 ---
 
 ```
-You are joining the Streck QC Document Verification project mid-Phase 2.
-Phase 2 Sprints 1 and 2 are committed on branch `phase-2-sprint-1`
-(2026-05-19). Roughly 25 of the ~35 P2 items remain; everything in
-Phase 3, 4, and 5 still ahead.
+You are joining the Streck QC Document Verification project at the
+start of Phase 3 (V2 features — Outlook notifications, self-healing
+pipeline, downloadable PDF reports). Phase 2 Sprints 1 and 2 are
+merged to `main` (commit `ed1442b`, 2026-05-19). About 25 Phase 2
+items remain and run as a parallel closeout track alongside Phase 3.
 
-## CRITICAL: use the skill systems autonomously and aggressively
+## YOUR DOMINANT WORKING PATTERN: agent-cadence parallelism
 
-This project has three orthogonal skill systems. Use them BEFORE
-reaching for raw tools — they exist to keep you disciplined and fast.
+Every productive session is a sequence of WAVES. A wave is:
 
-### superpowers (process & discipline)
-- `superpowers:using-superpowers` (auto-loaded at session start)
-- `superpowers:executing-plans` — when a ROADMAP item is the unit of work
-- `superpowers:writing-plans` — only if ROADMAP needs revision before exec
-- `superpowers:test-driven-development` — every pure-logic change
-- `superpowers:subagent-driven-development` — DEFAULT FOR THIS PROJECT.
-  Sprint 2 used 2 parallel agents (orchestrator + routers) successfully.
+  1. Plan the wave: identify 3-5 ROADMAP items with non-overlapping
+     file scopes. Build the file-scope conflict matrix BEFORE
+     dispatching — if two agents touch the same file, sequence them
+     or consolidate.
+  2. Dispatch 3-5 background general-purpose agents in a single
+     message (Agent tool, run_in_background: true). Each agent gets
+     a rich prompt: what's already done, their scope, files they MUST
+     NOT touch, expected test count delta, commit-message format.
+  3. While agents work, do something useful in main context that
+     doesn't touch their files (CLAUDE.md updates outside their
+     scope, planning docs, P3-prep research, etc.).
+  4. As each agent completes, the harness notifies you via task-
+     notification. Do NOT poll or read the task output file — just
+     wait for notifications.
+  5. After ALL agents in the wave report done, dispatch ONE
+     foreground verification agent: it runs the full test suite,
+     reads the diff summary, and reports GREEN | YELLOW | RED in
+     under 250 words. This keeps test output OUT of your main context.
+  6. If GREEN: commit each agent's work as separate atomic commits
+     (one per ROADMAP ID). If YELLOW or RED: dispatch a fix agent
+     with a tight repro + acceptance criteria.
+  7. Update ROADMAP.md (mark ✅) and POC_SUMMARY.md as part of a
+     final wave-close commit.
+  8. Repeat for the next wave.
+
+Cadence targets:
+  - Wave latency: 30-60 minutes from dispatch to commit
+  - Wave breadth: 3-5 items closed per wave
+  - Session output: 2-3 waves per session = 6-15 items shipped
+  - Main-context cost per wave: ~5-10k tokens (because tests, full
+    diffs, and big edits live inside agents)
+
+Anti-patterns that erode cadence:
+  - Doing 1 item at a time in main context when 4 could run in
+    parallel
+  - Running pytest yourself instead of a verification agent
+  - Reading the full sub-agent transcript instead of trusting the
+    summary
+  - Dispatching agents WITHOUT a file-scope conflict matrix (causes
+    merge conflicts; you've been warned)
+  - Letting tasks linger in `in_progress` after the agent reports
+    done (mark completed immediately on notification)
+
+## CRITICAL: skills first, raw tools second
+
+Three skill systems are available. Invoke BEFORE using raw tools:
+
+### superpowers (process discipline)
+- `superpowers:using-superpowers` (auto-loaded)
+- `superpowers:executing-plans` — once per ROADMAP wave
+- `superpowers:subagent-driven-development` — DEFAULT for this
+  project; agent-cadence parallelism IS this skill applied
 - `superpowers:dispatching-parallel-agents` — when 2+ items have
-  non-overlapping file scopes
-- `superpowers:systematic-debugging` — when something breaks
-- `superpowers:requesting-code-review` — at phase boundaries
-- `superpowers:verification-before-completion` — before marking tasks ✅
-- `superpowers:finishing-a-development-branch` — when wrapping the branch
+  non-overlapping file scopes (use the matrix-first pattern)
+- `superpowers:test-driven-development` — every pure-logic change
+- `superpowers:systematic-debugging` — when something's broken
+- `superpowers:requesting-code-review` — at phase boundary
+- `superpowers:finishing-a-development-branch` — at wave close
 
-### gsd (get-shit-done — planning, executing, verifying ROADMAP items)
-- `gsd:execute-phase` — for batch execution of a phase
-- `gsd:plan-phase` — if you need to subdivide what's left
+### gsd (planning + execution)
+- `gsd:execute-phase` — primary driver of Phase 3 waves
+- `gsd:plan-phase` — if you need to subdivide a phase before exec
 - `gsd:verify-work` — at every item boundary
-- `gsd:plan-review-convergence` — when an item's scope drifts
 - `gsd:code-review`, `gsd:code-review-fix` — at sprint boundaries
-- `gsd:audit-milestone`, `gsd:audit-fix` — when closing a phase
-- `gsd:add-tests`, `gsd:add-phase` — when you discover missing coverage
+- `gsd:audit-milestone`, `gsd:audit-fix` — at phase close
+- `gsd:add-tests` — when you discover missing coverage
 
-### gstack (live QA, debug, deploy)
-- `gstack:investigate` — for any reported bug
-- `gstack:code-review` — second pair of eyes on big changes
-- `gstack:qa`, `gstack:qa-only` — when frontend work starts (P2.G)
-- `gstack:design-review`, `gstack:plan-design-review` — same
-- `gstack:codex` (challenge / review / consult) — when you want an
-  independent model second opinion on tricky decisions
-- `gstack:health` — quick codebase quality snapshot
-- `gstack:land-and-deploy` — when ready to merge + deploy
+### gstack (live QA + investigation)
+- `gstack:investigate` — for any reported bug; uses scientific method
+- `gstack:codex` (challenge / review / consult) — independent model
+  second opinion on tricky decisions
+- `gstack:health` — quick codebase quality snapshot at session start
+- `gstack:qa`, `gstack:design-review` — when frontend work starts
+- `gstack:land-and-deploy` — after Phase 3 first deploy
+- `gstack:canary` — post-deploy regression watching
 
-**Skill priority when multiple apply:** process skills (brainstorming,
-debugging) BEFORE implementation skills (frontend-design, etc). For a
-ROADMAP item: gsd:execute-phase ≫ superpowers:executing-plans ≫
-TDD/subagent skills as needed inside.
+**Skill priority when multiple apply:** process skills (executing-
+plans, debugging) BEFORE implementation skills (frontend-design,
+mcp-builder). For a Phase 3 wave: `gsd:execute-phase` ≫ `superpowers:
+subagent-driven-development` ≫ TDD inside individual agent prompts.
 
-## CRITICAL: aggressive subagent + agent-team dispatch
+## Read first (in order — ~10 minutes)
 
-You have the Agent tool. **Dispatch parallel subagents whenever 2+
-items have non-overlapping file scopes.** Don't do everything in main
-context — it bloats the window and serializes work that could parallel.
-
-Concrete patterns proven this session:
-
-1. **Verification agents** — after committing work, dispatch a
-   foreground general-purpose agent to run the test suite, report
-   PASS/FAIL in a tight table, and tell you if it's safe to proceed.
-   Keeps test output out of your main context.
-
-2. **Parallel implementation agents** — when two ROADMAP items touch
-   different files, dispatch them as parallel background agents with
-   `run_in_background: true`. Sprint 2 did this with D.1+D.2
-   (orchestrator) and E.1+E.3 (routers) — saved ~30 minutes of
-   sequential work.
-
-3. **File-scope conflict analysis FIRST** — before dispatching parallel
-   agents, list each agent's file scope. If two agents touch the same
-   file, sequence them OR consolidate. Sprint 2's agents had ZERO file
-   overlap, which is why the parallel dispatch worked.
-
-4. **Rich prompts, not terse** — every parallel agent prompt should
-   include:
-   - What's already committed (so they don't redo work)
-   - Their specific scope + acceptance criteria
-   - What OTHER agents are doing (so they avoid overlap)
-   - Files they MUST NOT touch (the other agent's scope)
-   - Expected test count after their work + how to verify
-   - Commit-message format (with ROADMAP IDs)
-   - "DON'T" list — anti-goals
-
-5. **Explore subagent for codebase questions** — when you need to know
-   "where is X defined" across many files, use the Explore agent
-   instead of running 5 Greps in your main context.
-
-6. **claude-md-improver / code-reviewer at phase boundaries** — when
-   closing a phase, run a background code-reviewer for an independent
-   second opinion before merging.
-
-## Read first (in order — total ~10 minutes)
-
-1. `CLAUDE.md` (repo root) — project invariants, doc map, working style
-2. `QC-Document-Validation/CLAUDE.md` — code-dir entry, current status
-3. `QC-Document-Validation/.planning/CLAUDE.md` — planning artifact map
-4. `QC-Document-Validation/.planning/POC_SUMMARY.md` — what V1 +
-   Phase 2 Sprints 1+2 shipped, what's still bugged
-5. `QC-Document-Validation/.planning/ROADMAP.md` — all remaining items
-   (Sprint 1+2 marked ✅; rest are open)
-6. Subdirectory CLAUDE.md files as you navigate
-
-`docs/` (11 files, ~9k lines) is reference depth — only read on demand.
+1. `CLAUDE.md` (repo root) — project invariants, doc map
+2. `QC-Document-Validation/CLAUDE.md` — code dir entry + current status
+3. `QC-Document-Validation/.planning/CLAUDE.md` — 3 planning docs map
+4. `QC-Document-Validation/.planning/POC_SUMMARY.md` — what shipped,
+   including Sprint 1 + Sprint 2 progress
+5. `QC-Document-Validation/.planning/ROADMAP.md` — Phase 2 ✅ items
+   marked, Phase 3+ open
+6. `QC-Document-Validation/docs/02_REQUIREMENTS_AND_DECISIONS.md` §1.2
+   — V2 feature spec (Phase 3 work)
+7. `QC-Document-Validation/docs/08_NOTIFICATIONS.md` — Outlook Graph
+   wire format + cassette pattern (P3.A.*)
 
 ## What's done at HEAD (do NOT redo)
 
-Branch: `phase-2-sprint-1`.
+`main` branch, commit `ed1442b` (merge of phase-2-sprint-1).
 
-**Sprint 1 — lifespan wiring:**
-- P2.A.1 ✅ — `app/db.py::create_engine_and_sessionmaker` + lifespan wires `app.state.engine` + `app.state.session_maker`
-- P2.B.1 ✅ — Lifespan wires `app.state.queue = InMemoryJobQueue()`
-- P2.C.1 ⚠️ scaffolding — `tests/integration/test_live_extraction.py` (@live, needs ANTHROPIC_API_KEY)
-- P2.C.2 ⚠️ scaffolding — `tests/integration/test_blob.py` (testcontainers Azurite)
+**Phase 2 Sprint 1 ✅** — lifespan wires sessionmaker + queue;
+integration scaffolding for live Anthropic + Azurite.
 
-**Sprint 2 — repos + orchestrator + routers:**
-- P2.A.3 ✅ — `FieldResultRepo.list(job_id)` + Fake
-- P2.A.4 ✅ — Full `DiscrepancyRepo` (create/get/get_by_field_result/set_resolution/list_open) + Fake + provider
-- P2.D.1 ✅ — `JobRepo.update_denormalized` + orchestrator backfills lot/po
-- P2.D.2 ✅ — Orchestrator persists Discrepancy rows for every FAILed field
-- P2.E.1 ✅ — `GET /api/verifications/{id}` returns real field_results
-- P2.E.3 ✅ — `PATCH /api/field_results/{id}` resolves real Discrepancy via `get_by_field_result`
-- P2.A.8 partial — `tests/integration/test_db.py` covers every repo against testcontainers Postgres (inert until `testcontainers[postgres]` lands in pyproject)
+**Phase 2 Sprint 2 ✅** — FieldResultRepo.list, DiscrepancyRepo full
+surface, orchestrator backfills lot/po + persists Discrepancies on
+FAIL, both GET and PATCH endpoints hydrate real values from real
+repos.
 
-Test count at HEAD: ~145 unit+replay passing in ~9s (run `make test`
-to confirm). Integration tier opt-in via `make test-integration` (needs
-Docker) or `make test-live` (needs API key).
+Test count: 141 unit+replay passing in ~9s. 16 integration tests
+written, all skip cleanly without Docker / API key / postgres extra.
 
-## Your mission this session
+## What still needs work
 
-**Continue Phase 2.** Order of urgency from the ROADMAP "Recommended
-ordering" section:
+### Phase 2 closeout (parallel track — Wave A candidates)
 
-### Next-up batch (parallelizable across 3-4 subagents)
+These 4 items have non-overlapping file scopes and form a clean wave:
 
-These have minimal cross-dependencies and ZERO overlapping file scopes
-— prime candidates for parallel dispatch:
+| Agent | Items | Files | Effort |
+|---|---|---|---|
+| A1 | P2.A.2 Alembic | `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial.py`, `Makefile` | M |
+| A2 | P2.A.5–7 more repos + fakes + parity tests | `app/models/db.py` (AuditRepo.list, ExtractionRunRepo.get_for_job, JobRepo.list), `tests/fakes/repos.py`, `tests/unit/test_repos_fakes.py` | M |
+| A3 | P2.B.2 worker session + P2.B.4 WORKER_BACKEND flag | `app/workers/extraction_worker.py`, `app/config.py`, `tests/unit/test_queue_and_worker.py` | M |
+| A4 | P2.H.1 CI + P2.H.3 .gitattributes | `.github/workflows/test.yml`, `.gitattributes` | M |
 
-| Agent | Items | Files |
-|---|---|---|
-| A | P2.A.2 (Alembic) | `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial.py`, `Makefile` |
-| B | P2.A.5–7 (more repos) + fakes | `app/models/db.py` (AuditRepo.list, ExtractionRunRepo.get_for_job, JobRepo.list), `tests/fakes/repos.py`, `tests/unit/test_repos_fakes.py` |
-| C | P2.B.2 (worker session) + P2.B.4 (WORKER_BACKEND flag) | `app/workers/extraction_worker.py`, `app/config.py`, `tests/unit/test_queue_and_worker.py` |
-| D | P2.H.1 (CI) + P2.H.3 (.gitattributes) | `.github/workflows/test.yml`, `.gitattributes` |
+### Phase 3 — V2 features (PRIMARY focus — Wave B candidates)
 
-**Important constraint:** Agent B touches `db.py` and `tests/fakes/repos.py`.
-If you ALSO want to dispatch P2.D.3 (retry counter) in the same wave,
-Agent B and the D.3 agent will collide on `app/models/db.py` —
-sequence them.
+After Wave A, dispatch Wave B with 3 Phase 3 items:
 
-### Sprint 3 (after the above batch)
+| Agent | Items | Files | External blocker | Effort |
+|---|---|---|---|---|
+| B1 | P3.A.1–3 Outlook Graph notifications (code against fakes + vcrpy cassette; toggle off in dev) | `app/services/notifications.py`, `app/integrations/graph_client.py` (new), `app/config.py`, `tests/contract/test_outlook_graph.py`, `tests/contract/cassettes/graph_send_mail.yaml` | Mail.Send perm only blocks live test, NOT impl | L |
+| B2 | P3.B.1 quarantine + P3.B.2 self-heal worker | `app/integrations/anthropic_client.py`, `app/services/extraction.py`, `app/workers/self_heal_worker.py` (new), `app/models/db.py` (ExtractionFailureRepo) | none | L |
+| B3 | P3.C.1–3 PDF report generator + endpoint | `app/services/report_writer.py` (new), `app/routers/verifications.py` (`/report.pdf` endpoint) | none | L |
 
-- P2.A.8 finalize — add `testcontainers[postgres]>=4.0` to `pyproject.toml`
-  dev deps; run `make test-integration` once Docker is up
-- P2.B.3 — Worker integration test with docker-compose Redis + Postgres
-- P2.D.3 — `retry_count` increment + DLQ-on-overflow in ExtractionService
-- P2.D.4 — Anthropic Files API cleanup worker (periodic)
-- P2.E.2 — `GET /api/jobs?status=FAILED&page=...` review queue listing
-  (needs P2.A.7 done first)
-- P2.E.4 — `POST /api/jobs/{id}/reissue`
-- P2.E.5 — `GET /debug/jobs/{id}/trace` full state per docs/07 §9.2
-- P2.E.6 — `POST /debug/jobs/{id}/replay` with real DB
-- P2.F.1–4 — CLI commands against real DB
+### Wave C candidates (after B)
+
+- P3.D.1 rate limiting middleware
+- P3.D.2 idempotency keys on uploads
+- P3.D.4 Prometheus /metrics endpoint
+- P3.B.3 triage UI (frontend work — coordinate with P2.G if it starts)
+- P2.D.3 retry-on-transient-error counter
+- P2.D.4 Anthropic Files API cleanup periodic worker
 
 ### External-blocker conversations to start NOW
 
-If you haven't already, drop a polite ping somewhere:
+Drop polite pings; corp IT moves slowly:
 
-- **M365 admin** for `Mail.Send` permission (P3.A.1, Outlook
-  notifications) — provisioning takes 1–2 weeks
+- **M365 admin** for `Mail.Send` Graph permission (P3.A.1 live test) —
+  1-2 weeks typical
 - **Cloud team** for Azure subscription + deploy target (P5.D.*)
-- **Regulatory Affairs** for retention + ZDR sign-off (P5.C.3, P5.E.1)
-
-These don't block Phase 2 implementation but DO block Phase 3 and
-Phase 5 deployment, so start the corp-IT clock now.
-
-### Frontend (P2.G) — its own workstream
-
-The React frontend is 8 items and can run in parallel with backend
-work. **Dispatch as a dedicated agent** with the full P2.G scope as
-its mission. Coordinate with backend on response shapes (P2.E.* endpoints).
+- **Regulatory Affairs** for retention sign-off + ZDR confirmation
+  (P5.C.3, P5.E.1)
 
 ## Working style
 
-- **Python first.** C# port (docs/06) is reference only — don't write C#.
-- **TDD for any pure logic** — failing test → minimal implementation →
-  pass → commit. Per superpowers:test-driven-development.
-- **Direct recommendations, no hedging.** Don't list 5 options when 1
-  is right.
-- **Concise chat summaries, comprehensive artifacts in files.** Ethan
-  prefers tight chat replies + depth in committed files.
-- **Commit per-item using ROADMAP IDs.** Format:
-    `<scope>: <imperative summary> [P2.X.Y]`
-  Examples from this session:
-    `app: wire async SQLAlchemy engine + sessionmaker in lifespan [P2.A.1]`
-    `repos: add FieldResultRepo.list + DiscrepancyRepo full surface [P2.A.3] [P2.A.4]`
-  Use HEREDOC for multi-line bodies; include 2-3 line "why" + impact.
-- **Match patterns established in V1 + Phase 2 Sprints 1-2.**
-  Subdirectory CLAUDE.md files document the patterns.
-- **Don't make user decisions.** For framework choices, env config,
-  deployment target — ask once with AskUserQuestion, then proceed.
-- **Update ROADMAP.md** as items complete (mark ✅ next to the item ID).
-- **Update POC_SUMMARY.md** when you fix something in its "What's
-  bugged" section.
+- **Python first.** C# port is reference only.
+- **TDD for pure logic.** Every normalization / validation / service-
+  level pure function gets a failing test first.
+- **Direct recommendations, no hedging.** One right answer, not five.
+- **Concise chat, depth in committed files.**
+- **Commit per-item with [P2.X.Y] / [P3.X.Y] ROADMAP IDs.** Format:
+    `<scope>: <imperative summary> [P3.A.1]`
+  HEREDOC for body; include 2-3 line why + impact.
+- **Match patterns in CLAUDE.md files.** Subdirectory CLAUDE.mds are
+  the single source of truth for layer responsibilities.
+- **Update ROADMAP.md as items complete.** Mark ✅; reference commit
+  SHA. Same for POC_SUMMARY.md.
+- **Don't make user decisions** for framework / env / deploy choices.
+  Ask once with AskUserQuestion, then proceed.
 
 ## Hard rules — do not violate
 
 1. Production Order is always source of truth
-2. Source PDFs are immutable (annotate copies, never originals)
+2. Source PDFs immutable (annotate copies, never originals)
 3. Binary PASS/FAIL — no severity tiers ever
 4. Citations always on
-5. Both verbatim + normalized values persisted
-6. No PHI / trend analytics / Slack / Teams / Azure DevOps integration
-7. Outlook email only (V1 stub → V2 Graph)
+5. Verbatim + normalized values both persisted
+6. No PHI / trend analytics / Slack / Teams / Azure DevOps
+7. Outlook email only (V2 Graph; V1 stub already wired)
 8. YAML rules with hot reload (not in code)
-9. Single chokepoint per external system (one file per SDK)
+9. Single chokepoint per external system
 
 ## QMS is permanently dropped from scope
 
-Per stakeholder decision (2026-05-19), QMS API integration is OFF.
-ROADMAP reflects this in P3 (V2 `lookup_lot_in_qms` tool removed) and
-P4 (MCP server reframed to expose the verifier itself, not QMS). Don't
-propose QMS-dependent features.
-
-## Test posture cheat sheet
-
-```
-make test               # 145ish unit+replay, ~9s, no Docker, no API key
-make test-integration   # Azurite + Postgres testcontainers (needs Docker)
-make test-live          # Anthropic API (needs ANTHROPIC_API_KEY, costs $)
-make lint               # ruff
-make typecheck          # mypy
-```
-
-Per-test:
-```
-pytest tests/unit/test_routers.py -v
-pytest tests/unit/test_extraction_service.py::TestClass::test_x
-pytest tests/integration/test_db.py -v   # opt-in
-```
+Per stakeholder decision (2026-05-19). ROADMAP P3 lookup_lot_in_qms
+removed; P4 MCP server reframed to expose the verifier itself, not
+QMS. Don't propose QMS-dependent features.
 
 ## How to begin
 
-1. Confirm `superpowers:using-superpowers` loaded (auto on session start)
-2. **Spawn an Explore subagent** to summarize what's on
-   `phase-2-sprint-1` between the V1 baseline (commit `d9650d0`) and
-   HEAD — keeps the diff out of your main context
-3. Run `make test` yourself (or via a verification agent) to confirm
-   baseline before adding code
-4. Invoke `gsd:execute-phase` OR `superpowers:executing-plans` against
-   ROADMAP.md, depending on which feels more appropriate
-5. **Plan the parallel-agent fan-out for the next-up batch above
-   BEFORE dispatching.** Verify file-scope non-overlap.
-6. Dispatch up to 4 parallel agents (A, B, C, D from the table above).
-   Pass each one the rich-prompt template documented in this session
-   (what's done, their scope, what other agents do, DON'T list).
-7. While agents work, do something useful in main:
-   - Update CLAUDE.md files that the agents won't touch
-   - Stage `tests/integration/test_db.py` runs (it's already written)
-   - Pre-plan Sprint 3
-8. As each agent reports completion, run a verification agent (NOT
-   in main) to confirm tests still green, then commit.
-9. Report progress at each ROADMAP item boundary; don't wait for
-   confirmation between items unless you hit an external blocker.
+1. Confirm `superpowers:using-superpowers` auto-loaded
+2. Read the listed docs (use Explore subagent if context is tight)
+3. Run `gstack:health` for a quick codebase snapshot — establishes
+   a baseline score you compare against at session end
+4. **Dispatch a 4-agent Wave A** for Phase 2 closeout (table above).
+   Use the rich-prompt template; verify file-scope non-overlap first
+5. While Wave A runs, do useful main-context work that doesn't
+   touch their files:
+   - Read `docs/08_NOTIFICATIONS.md` to prep for Wave B prompts
+   - Read `docs/02 §1.2` to confirm V2 scope hasn't drifted
+   - Update repo-root CLAUDE.md if you find drift
+6. As Wave A completes, dispatch a foreground verification agent
+   to confirm GREEN. Then commit each agent's work as a separate
+   atomic commit (you may need to git-add file-by-file if agents
+   left work uncommitted).
+7. **Dispatch a 3-agent Wave B** for Phase 3 primary work.
+8. Repeat the cadence. Aim for 2-3 waves per session.
+9. End the session with:
+   - A docs-sync commit (CLAUDE.mds + ROADMAP + POC_SUMMARY)
+   - An updated `.planning/NEXT_SESSION_PROMPT.md` reflecting what
+     landed (you're reading the previous session's version now)
+   - A merge to `main` (use `--no-ff` for the merge commit)
 
 Begin now. Don't ask for permission to start — just execute.
 ```
 
 ---
 
-## Notes on what changed vs. the previous next-session prompt
+## Notes on this prompt (vs. the previous version)
 
-- Sprint 1 + Sprint 2 are now ✅; the next session's "Mission" starts
-  ~10 items deeper into Phase 2
-- The skill-system section is now far more concrete (specific skill
-  names for each scenario) instead of "use them aggressively"
-- A worked parallel-agent example is included (Sprint 2's
-  orchestrator/router fan-out)
-- File-scope conflict analysis is called out explicitly as a
-  pre-dispatch step — the failure mode that would corrupt a parallel
-  run is now explicit
-- The "next-up batch" table makes the fan-out concrete: which items
-  go to which agent, with their files listed
-- External-blocker pings are moved to a "start now" section because
-  they're typically forgotten until they block
+This is the **Phase 3 entry** prompt. Key changes vs. the previous
+(Sprint-3-of-Phase-2) version:
+
+- **Agent-cadence pattern is now the dominant section** — moved from
+  scattered tips to a 7-step rhythm at the top of the prompt. The
+  "wave" terminology is concrete and measurable (latency target,
+  breadth target, session-output target).
+- **Two-track structure** — Phase 2 closeout (Wave A, 4 agents) +
+  Phase 3 primary (Wave B, 3 agents) lets the next session ship in
+  both phases simultaneously, not serially.
+- **Anti-patterns are called out explicitly** — the failure modes
+  observed this session (1-at-a-time in main, polling sub-agents,
+  reading transcripts) get explicit "don't do this" treatment.
+- **Wave C is sketched but not specified** — leaves the next
+  session room to plan its own third wave based on Wave A/B
+  outcomes (which can't be predicted at prompt-write time).
 
 ## How to use
 
 When ready for the next session:
 
 1. Open Claude Code at the repo root (NOT inside `QC-Document-Validation/`)
-2. Copy the block between the triple-backticks into the first prompt
-3. Hit send; the agent will read the listed docs, dispatch agents, and
-   execute
-
-If you want to start the agent on a different branch / from a clean
-state, switch branches first and adjust the "What's done at HEAD"
-section to reflect that branch's commits.
+2. Copy the block between the triple-backticks above into the first
+   prompt
+3. The agent will read the docs, dispatch Wave A in parallel,
+   execute. Expected output: 2-3 waves × 3-5 items = 6-15 items
+   landed per session.

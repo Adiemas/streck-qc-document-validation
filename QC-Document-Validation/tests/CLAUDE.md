@@ -55,6 +55,7 @@ For `normalization.py`, `validation.py`, `rule_loader.py`,
 | `FakeNotificationService` | `INotificationService` | `failure_alerts` + `override_alerts` lists |
 | `FakeAnthropicClient` | `AnthropicClient` | uploaded/deleted/extract_calls |
 | `FakeBlobStore` | `BlobStore` | In-memory URL → bytes map |
+| `FakeDiscrepancyRepo` | `DiscrepancyRepo` | `discrepancies` dict + `bind_field_result(result_id, job_id, field_name)` helper for the join lookup |
 
 ## Fixtures (`tests/fixtures/`)
 
@@ -84,7 +85,7 @@ mismatch). Replay tests parametrize across them in `tests/replay/test_replay.py`
 ## Coverage target
 
 Per `docs/05` §19: **unit + replay should run in < 5 seconds** on a dev
-laptop. As of Phase 2 Sprint 2 we're at ~9s with ~145 tests — slightly
+laptop. As of Phase 2 Sprint 2 we're at ~9s with 141 tests — slightly
 over target but acceptable. Profile if it climbs significantly.
 
 ## Integration tier (Phase 2)
