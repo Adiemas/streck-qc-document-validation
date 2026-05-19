@@ -1,0 +1,83 @@
+# CLAUDE.md — HTTP routers
+
+Thin layer. Routers translate HTTP ↔ services. No business logic.
+
+## Pattern
+
+```python
+from fastapi import APIRouter, Depends
+from app.dependencies import get_some_service
+from app.middleware.auth import get_current_user
+
+router = APIRouter(prefix="/api/x", tags=["x"])
+
+
+@router.post("...")
+async def handler(
+    body: RequestModel,
+    user: str = Depends(get_current_user),
+    service=Depends(get_some_service),
+):
+    result = await service.do_work(body, actor=user)
+    return {"id": result.id, ...}
+```
+
+## Current routes (11 registered)
+
+| Method | Path | Router | Notes |
+|---|---|---|---|
+| `GET` | `/health` | `main.py` | Liveness check |
+| `POST` | `/api/verifications` | `uploads.py` | Upload 2 PDFs, return 202 + job_id |
+| `GET` | `/api/verifications/{id}` | `verifications.py` | Status + field results (P2.E.1: full field_results) |
+| `PATCH` | `/api/field_results/{id}` | `field_results.py` | Reviewer override (P2.E.3: real discrepancy lookup) |
+| `GET` | `/api/files/{job_id}/{po\|coc}` | `files.py` | Stream source PDF |
+| `GET` | `/debug/jobs/{id}/trace` | `debug.py` | Full job state dump (non-prod only) |
+| `POST` | `/debug/jobs/{id}/replay` | `debug.py` | Re-run validation (P2.E.6: real impl) |
+| `GET` | `/openapi.json`, `/docs`, `/redoc` | FastAPI | Auto-generated |
+
+## Adding a new route
+
+1. Create `routers/<name>.py` (or extend existing)
+2. Use `APIRouter(prefix=..., tags=[...])`
+3. Depend on services via `Depends(get_*)` from `dependencies.py`
+4. Import + `app.include_router(...)` in `app/main.py`
+5. Add TestClient tests in `tests/unit/test_routers.py` using
+   `app.dependency_overrides`
+
+## Authn
+
+- `get_current_user` from `middleware/auth.py`
+- **V1 dev-mode bypass:** returns `"dev@streck.local"` when
+  `AZURE_AD_AUTHORITY` env var is empty (so dev/test work without IDP)
+- **V2 (P5.A.1):** real JWT validation against Azure AD
+
+## Validation
+
+- Request bodies → Pydantic models (FastAPI auto-validates → 422 on bad input)
+- Path/query params → typed function args (e.g., `job_id: UUID`)
+- Don't validate manually in the handler — let Pydantic + FastAPI do it
+
+## Status codes
+
+- `200` — successful GET / PATCH
+- `202` — successful POST that enqueues async work (uploads)
+- `404` — entity not found
+- `415` — wrong content-type (PDF only)
+- `413` — payload too large (32MB Anthropic limit)
+- `422` — validation error (Pydantic / FastAPI)
+- `5xx` — never raise these manually; let exceptions bubble for the global handler
+
+## DON'T
+
+- Don't put service logic in routers
+- Don't bypass `dependencies.py` to instantiate things inline
+- Don't make sync calls — async all the way down
+- Don't put validation in routers (Pydantic handles it)
+- Don't return raw ORM rows — translate to a response dict/model
+
+## Tests
+
+`tests/unit/test_routers.py` shows the full pattern:
+- `TestClient(app)` for HTTP simulation
+- `app.dependency_overrides[get_*] = lambda: Fake()` for service fakes
+- Stash fakes on the client object for introspection (`c.fakes`)
