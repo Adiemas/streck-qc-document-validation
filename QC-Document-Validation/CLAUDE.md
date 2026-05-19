@@ -56,7 +56,7 @@ make worker                     # python -m app.workers.extraction_worker
 
 ## Status (as of 2026-05-19)
 
-V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C merged to `main`.
+V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D merged to `main`.
 
 **What now works end-to-end against fakes:**
 - FastAPI lifespan wires async SQLAlchemy engine + sessionmaker
@@ -78,6 +78,14 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C merged to `main`.
 - `GET /api/verifications/{id}` returns real field_results (P2.E.1);
   `PATCH /api/field_results/{id}` resolves the real Discrepancy via
   `get_by_field_result` and includes lot/field in the override alert (P2.E.3)
+- Review-queue surface: `GET /api/jobs?status=...&limit=...&offset=...`
+  via `JobRepo.list` (P2.E.2); `POST /api/jobs/{id}/reissue` bulk-resolves
+  open discrepancies with `REQUEST_REISSUE` + audit event (P2.E.4)
+- Debug router fully hydrated: `GET /debug/jobs/{id}/trace` returns real
+  `raw_response` + `parsed_response` + `field_results` + `audit_log` from
+  the corresponding repos (P2.E.5); `POST /debug/jobs/{id}/replay`
+  re-runs current YAML rules against stored `parsed_response` and
+  returns a fresh `ValidationReport` (P2.E.6)
 - CI: GitHub Actions on Python 3.11 + 3.12 matrix; unit+replay is the
   hard gate, `coverage.xml` uploaded as artifact (P2.H.1); repo-root
   `.gitattributes` enforces LF + binary handling (P2.H.3)
@@ -105,12 +113,10 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C merged to `main`.
   round-trips (P2.A.8, testcontainers).
 
 **What still needs work in Phase 2:**
-- More endpoints: review queue list, reissue, debug trace/replay
-  (P2.E.2, P2.E.4–6)
 - CLI completion against real DB (P2.F)
 - React frontend (P2.G) — independent workstream
 - Remaining CI infra: snapshot-drift PR bot (P2.H.2), lint+mypy gates
-  (P2.H.4 — currently 252 ruff errors, treated as `continue-on-error`),
+  (P2.H.4 — currently 261 ruff errors, treated as `continue-on-error`),
   coverage gate (P2.H.5)
 
 **Open Phase 3 work:**
@@ -128,4 +134,4 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C merged to `main`.
 - P2.D.3: Retry-on-transient-error counter (`retry_count` enforcement
   + DLQ on overflow)
 
-**Test count: 207 passing** in ~15s. See `.planning/ROADMAP.md` for the full list.
+**Test count: 220 passing** in ~19s. See `.planning/ROADMAP.md` for the full list.

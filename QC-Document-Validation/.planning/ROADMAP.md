@@ -87,11 +87,11 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
 | P2.E.1 ✅ | `GET /api/verifications/{id}` returns full `field_results` (citations live in Discrepancy rows for FAILs; this endpoint returns FieldResultRow contents) | `app/routers/verifications.py` | P2.A.3 | S | Response matches docs/04 §7.2 shape |
-| P2.E.2 | `GET /api/jobs?status=FAILED&page=...` for the review queue | `app/routers/verifications.py` (or new `jobs.py`) | P2.A.7 | M | Pagination + filtering; OpenAPI doc generates |
+| P2.E.2 ✅ | `GET /api/jobs?status=FAILED&limit=...&offset=...` for the review queue | `app/routers/jobs.py` (new), `app/main.py` | P2.A.7 | M | `bfa2f30` — paginated + filtered list via `JobRepo.list`; defensive `_to_summary` handles ORM rows + fake `_JobState` |
 | P2.E.3 ✅ | `PATCH /api/field_results/{id}` looks up the Discrepancy, fires alert with real lot/field | `app/routers/field_results.py` | P2.A.4 | S | Override alert contains real values; placeholder strings gone |
-| P2.E.4 | `POST /api/jobs/{id}/reissue` records reissue intent | `app/routers/verifications.py` | P2.A.4 | S | Creates audit event + transitions discrepancies |
-| P2.E.5 | `GET /debug/jobs/{id}/trace` returns full state per docs/07 §9.2 | `app/routers/debug.py` | P2.A.5, P2.A.6 | S | Includes raw_response, parsed_response, fields, audit |
-| P2.E.6 | `POST /debug/jobs/{id}/replay` re-runs validation against stored raw response | `app/routers/debug.py` | P2.A.6 | S | Returns fresh `ValidationReport` from stored extraction |
+| P2.E.4 ✅ | `POST /api/jobs/{id}/reissue` records reissue intent | `app/routers/jobs.py` | P2.A.4 | S | `ebfb94f` — bulk-resolves every open Discrepancy with action=REQUEST_REISSUE + audit event `REISSUE_REQUESTED` |
+| P2.E.5 ✅ | `GET /debug/jobs/{id}/trace` returns full state per docs/07 §9.2 | `app/routers/debug.py` | P2.A.5, P2.A.6 | S | `8bc3735` — hydrated from `ExtractionRunRepo.get_for_job` + `FieldResultRepo.list` + `AuditRepo.list`; defensive shaping for ORM vs dict audit rows |
+| P2.E.6 ✅ | `POST /debug/jobs/{id}/replay` re-runs validation against stored raw response | `app/routers/debug.py` | P2.A.6 | S | `6dd4732` — rebuilds `CrossDocumentExtraction.model_validate(run.parsed_response)`, re-runs current YAML rules, returns full `ValidationReport` |
 
 ### P2.F — CLI completion
 
@@ -376,6 +376,21 @@ real backends." Everything else builds on it.
 > (P2.H.4 cleanup flagged as Wave D candidate). Verification verdict:
 > GREEN. Worktree isolation is now the recommended pattern for Phase 3+
 > dispatch.
+>
+> **Wave D status (2026-05-19, parallel-agent worktree track):** 2 agents
+> at `.worktrees/d1-endpoints` and `.worktrees/d2-debug-router` landed
+> 4 atomic commits cherry-picked onto `main`. Zero git races (worktree
+> isolation again proved its value). Closes P2.E phase except P2.E.1/.3
+> (already done). P2.E.2 ✅ (`bfa2f30` `GET /api/jobs` review-queue
+> listing via `JobRepo.list`), P2.E.4 ✅ (`ebfb94f` `POST
+> /api/jobs/{id}/reissue` bulk-resolves open discrepancies with
+> action=REQUEST_REISSUE + audit event), P2.E.5 ✅ (`8bc3735`
+> `GET /debug/jobs/{id}/trace` hydrated from real repos), P2.E.6 ✅
+> (`6dd4732` `POST /debug/jobs/{id}/replay` re-runs current YAML rules
+> against stored `parsed_response`). Test count 207 → 220 passing (+13)
+> in ~19s. Route count 12 → 14. Lint delta 252 → 261 (informational;
+> P2.H.4 still blocked on dedicated cleanup pass). Verification verdict:
+> GREEN.
 
 **Highest-value next:** P2.A.3 + P2.D.1 + P2.D.2 + P2.E.1 + P2.E.3 (3–5 days). Completes
 the visible API surface. After this, the React frontend (P2.G) can

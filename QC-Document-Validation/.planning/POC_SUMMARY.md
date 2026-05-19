@@ -188,6 +188,40 @@ isolation proved its value vs Wave A/B which both hit cross-staging issues.
 **Verification verdict: GREEN.** All 10 Phase 3 ROADMAP IDs evidenced
 end-to-end (import + sanity + tests + scope-leak diff check).
 
+**Wave D (2026-05-19, parallel-agent worktree track):** 2 agents at
+`.worktrees/d1-endpoints` (extending the API surface) and
+`.worktrees/d2-debug-router` (hydrating debug-endpoint stubs) landed
+4 atomic commits cherry-picked onto `main`. Closes the last open
+items in the P2.E router workstream.
+
+- ✅ **P2.E.2** (`bfa2f30`) — `GET /api/jobs?status=...&limit=...&offset=...`
+  review-queue listing. New `app/routers/jobs.py`. Defensive
+  `_to_summary` mirrors the ORM-vs-Pydantic pattern from
+  `verifications.py::_to_dict` so the same handler works against both
+  the real `JobRepo.list` and `FakeJobRepo.list`.
+- ✅ **P2.E.4** (`ebfb94f`) — `POST /api/jobs/{id}/reissue`. Bulk-resolves
+  every open Discrepancy with action=REQUEST_REISSUE + writes a
+  `REISSUE_REQUESTED` audit event. `ReissueRequest` Pydantic model
+  with `min_length=1` reason; defensive `.strip()` 422 in the handler
+  catches whitespace-only.
+- ✅ **P2.E.5** (`8bc3735`) — `GET /debug/jobs/{id}/trace`. Hydrated from
+  `ExtractionRunRepo.get_for_job` (raw_response + parsed_response),
+  `FieldResultRepo.list`, and `AuditRepo.list`. Defensive `_row_attr`
+  helper handles both ORM rows (real) and dicts (`FakeAuditRepo.list`
+  returns `list[dict[str, Any]]`).
+- ✅ **P2.E.6** (`6dd4732`) — `POST /debug/jobs/{id}/replay`. Rebuilds
+  `CrossDocumentExtraction.model_validate(run.parsed_response)`, re-runs
+  the live `ValidationEngine` against the currently-loaded YAML rules,
+  returns the freshly-computed `ValidationReport`. The whole point per
+  docs/07 §9.2: prove rule changes against historical extractions
+  without spending API tokens.
+
+**Test count after Wave D: 220 passing** in ~19s (207 → 220, +13).
+Route count 12 → 14 (+2: new `/api/jobs`, `/api/jobs/{id}/reissue`).
+Lint delta 252 → 261 (informational; P2.H.4 still gated on a dedicated
+cleanup pass — proposed as Wave E or later). Verification verdict: GREEN.
+Worktree isolation pattern continues to deliver zero git races.
+
 ## What's deliberately V1-stubbed
 
 Items where the contract is in place but the deep implementation is gated

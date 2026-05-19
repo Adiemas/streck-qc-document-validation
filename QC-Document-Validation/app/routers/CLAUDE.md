@@ -22,17 +22,20 @@ async def handler(
     return {"id": result.id, ...}
 ```
 
-## Current routes (11 registered)
+## Current routes (14 registered)
 
 | Method | Path | Router | Notes |
 |---|---|---|---|
 | `GET` | `/health` | `main.py` | Liveness check |
 | `POST` | `/api/verifications` | `uploads.py` | Upload 2 PDFs, return 202 + job_id |
-| `GET` | `/api/verifications/{id}` | `verifications.py` | Status + real field_results from FieldResultRepo.list |
+| `GET` | `/api/verifications/{id}` | `verifications.py` | Status + real field_results from `FieldResultRepo.list` |
+| `GET` | `/api/verifications/{id}/report.pdf` | `verifications.py` | Auditor PDF — summary + per-field + annotated PO/COC (P3.C.3) |
+| `GET` | `/api/jobs` | `jobs.py` | Review queue: `?status=...&limit=...&offset=...` via `JobRepo.list` (P2.E.2) |
+| `POST` | `/api/jobs/{id}/reissue` | `jobs.py` | Bulk-resolve open discrepancies + `REISSUE_REQUESTED` audit event (P2.E.4) |
 | `PATCH` | `/api/field_results/{id}` | `field_results.py` | Reviewer override; resolves Discrepancy via `DiscrepancyRepo.get_by_field_result` (404 if no FAIL row exists for that result_id) |
 | `GET` | `/api/files/{job_id}/{po\|coc}` | `files.py` | Stream source PDF |
-| `GET` | `/debug/jobs/{id}/trace` | `debug.py` | Full job state dump (non-prod only) |
-| `POST` | `/debug/jobs/{id}/replay` | `debug.py` | Re-run validation (P2.E.6: real impl) |
+| `GET` | `/debug/jobs/{id}/trace` | `debug.py` | Full state: run.raw_response + parsed_response + field_results + audit_log (P2.E.5) |
+| `POST` | `/debug/jobs/{id}/replay` | `debug.py` | Re-runs current YAML rules against stored `parsed_response` (P2.E.6) |
 | `GET` | `/openapi.json`, `/docs`, `/redoc` | FastAPI | Auto-generated |
 
 ## Adding a new route
