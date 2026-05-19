@@ -537,3 +537,91 @@ class DiscrepancyRepo:
         )
         result = await self._s.execute(stmt)
         return list(result.scalars().all())
+
+
+class ExtractionFailureRepo:
+    """Quarantine repo: captures Claude responses that failed Pydantic
+    schema validation so the worker doesn't crash (P3.B.1) and so the
+    self-heal worker (P3.B.2) can reprompt with the validator's error
+    message attached.
+
+    A failure row holds the raw response Claude returned, the
+    ``schema_version`` Pydantic was trying to validate against, and the
+    ``error_message`` from the ``ValidationError``. ``retry_count`` is
+    bumped on each self-heal pass; ``triaged_at`` / ``triaged_by`` /
+    ``triage_notes`` flip when the failure is resolved (either by a
+    successful reprompt or by a dev marking it triaged manually).
+
+    A failure may be unattached to a job (``job_id`` is nullable) — e.g.
+    a CLI ``streck-qc extract`` invocation that bypasses the queue —
+    so all repo methods are job-agnostic.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def create(
+        self,
+        *,
+        job_id: Optional[UUID],
+        raw_response: dict[str, Any],
+        schema_version: Optional[str],
+        error_message: str,
+    ) -> UUID:
+        row = ExtractionFailureRow(
+            job_id=job_id,
+            raw_response=raw_response,
+            schema_version=schema_version,
+            error_message=error_message,
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row.failure_id
+
+    async def get(self, failure_id: UUID) -> Optional[ExtractionFailureRow]:
+        return await self._s.get(ExtractionFailureRow, failure_id)
+
+    async def list_unfixed(self, limit: int = 50) -> list[ExtractionFailureRow]:
+        """FIFO list of un-triaged failures, oldest first.
+
+        Oldest first because the self-heal worker should chip away at
+        the backlog deterministically — if 200 failures pile up while
+        the worker is paused, we want to retry the earliest ones (most
+        likely to inform a fix) before the newer ones.
+
+        ``limit`` clamped to ``[1, 500]`` — same defensive bound as
+        ``JobRepo.list``.
+        """
+        bounded_limit = max(1, min(limit, 500))
+        stmt = (
+            select(ExtractionFailureRow)
+            .where(ExtractionFailureRow.triaged_at.is_(None))
+            .order_by(
+                ExtractionFailureRow.created_at,
+                ExtractionFailureRow.failure_id,
+            )
+            .limit(bounded_limit)
+        )
+        result = await self._s.execute(stmt)
+        return list(result.scalars().all())
+
+    async def increment_retry(self, failure_id: UUID) -> None:
+        row = await self.get(failure_id)
+        if row is not None:
+            row.retry_count = (row.retry_count or 0) + 1
+            await self._s.flush()
+
+    async def mark_triaged(
+        self,
+        failure_id: UUID,
+        *,
+        triaged_by: str,
+        notes: Optional[str] = None,
+    ) -> None:
+        row = await self.get(failure_id)
+        if row is None:
+            return
+        row.triaged_at = datetime.now(timezone.utc)
+        row.triaged_by = triaged_by
+        row.triage_notes = notes
+        await self._s.flush()

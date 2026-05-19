@@ -16,6 +16,7 @@ from app.models.extraction import FieldResult
 from tests.fakes.repos import (
     FakeAuditRepo,
     FakeDiscrepancyRepo,
+    FakeExtractionFailureRepo,
     FakeExtractionRunRepo,
     FakeFieldResultRepo,
     FakeJobRepo,
@@ -291,6 +292,109 @@ class TestFakeJobRepoList:
         repo = FakeJobRepo()
         assert await repo.list() == []
         assert await repo.list(status="FAILED") == []
+
+
+class TestFakeExtractionFailureRepo:
+    async def test_create_and_get_round_trips(self) -> None:
+        repo = FakeExtractionFailureRepo()
+        job = uuid4()
+        fid = await repo.create(
+            job_id=job,
+            raw_response={"content": [{"type": "text", "text": "garbage"}]},
+            schema_version="CrossDocumentExtraction.v1",
+            error_message="1 validation error",
+        )
+        row = await repo.get(fid)
+        assert row is not None
+        assert row.job_id == job
+        assert row.schema_version == "CrossDocumentExtraction.v1"
+        assert row.retry_count == 0
+        assert row.triaged_at is None
+
+    async def test_create_accepts_null_job_id(self) -> None:
+        """CLI-bypass path: the failure may not be attached to a queued job."""
+        repo = FakeExtractionFailureRepo()
+        fid = await repo.create(
+            job_id=None,
+            raw_response={},
+            schema_version=None,
+            error_message="boom",
+        )
+        row = await repo.get(fid)
+        assert row is not None
+        assert row.job_id is None
+
+    async def test_list_unfixed_excludes_triaged_rows(self) -> None:
+        repo = FakeExtractionFailureRepo()
+        a = await repo.create(
+            job_id=uuid4(), raw_response={}, schema_version=None, error_message="a"
+        )
+        b = await repo.create(
+            job_id=uuid4(), raw_response={}, schema_version=None, error_message="b"
+        )
+        await repo.mark_triaged(a, triaged_by="dev", notes="fixed")
+
+        out = await repo.list_unfixed()
+
+        assert [r.failure_id for r in out] == [b]
+
+    async def test_list_unfixed_is_fifo_oldest_first(self) -> None:
+        repo = FakeExtractionFailureRepo()
+        ids = [
+            await repo.create(
+                job_id=uuid4(),
+                raw_response={},
+                schema_version=None,
+                error_message=f"err {i}",
+            )
+            for i in range(3)
+        ]
+        out = await repo.list_unfixed()
+        assert [r.failure_id for r in out] == ids  # oldest first
+
+    async def test_list_unfixed_clamps_limit(self) -> None:
+        repo = FakeExtractionFailureRepo()
+        for _ in range(3):
+            await repo.create(
+                job_id=uuid4(),
+                raw_response={},
+                schema_version=None,
+                error_message="...",
+            )
+        out = await repo.list_unfixed(limit=10_000)
+        assert len(out) == 3
+
+    async def test_increment_retry_bumps_counter(self) -> None:
+        repo = FakeExtractionFailureRepo()
+        fid = await repo.create(
+            job_id=uuid4(),
+            raw_response={},
+            schema_version=None,
+            error_message="...",
+        )
+        await repo.increment_retry(fid)
+        await repo.increment_retry(fid)
+
+        row = await repo.get(fid)
+        assert row is not None
+        assert row.retry_count == 2
+
+    async def test_mark_triaged_records_reviewer_and_excludes_from_list(self) -> None:
+        repo = FakeExtractionFailureRepo()
+        fid = await repo.create(
+            job_id=uuid4(),
+            raw_response={},
+            schema_version=None,
+            error_message="...",
+        )
+        await repo.mark_triaged(fid, triaged_by="self-heal", notes="auto-fixed")
+
+        row = await repo.get(fid)
+        assert row is not None
+        assert row.triaged_at is not None
+        assert row.triaged_by == "self-heal"
+        assert row.triage_notes == "auto-fixed"
+        assert await repo.list_unfixed() == []
 
 
 # Touch FieldStatus to ensure import isn't dead — used by the helper.

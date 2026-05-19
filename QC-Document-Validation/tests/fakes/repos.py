@@ -290,6 +290,85 @@ class FakeDiscrepancyRepo:
         )
 
 
+@dataclass
+class _FailureState:
+    failure_id: UUID
+    job_id: Optional[UUID]
+    raw_response: dict[str, Any]
+    schema_version: Optional[str]
+    error_message: str
+    retry_count: int = 0
+    triaged_at: Optional[datetime] = None
+    triaged_by: Optional[str] = None
+    triage_notes: Optional[str] = None
+    # Monotonic insertion counter — used by ``list_unfixed`` to mimic
+    # ``created_at ASC`` ordering without faking timestamps. Oldest rows
+    # get smaller values.
+    _insert_seq: int = 0
+
+
+class FakeExtractionFailureRepo:
+    """In-memory fake for ``ExtractionFailureRepo``.
+
+    Mirrors the public surface: ``create``, ``get``, ``list_unfixed``,
+    ``increment_retry``, ``mark_triaged``. ``list_unfixed`` returns
+    oldest first (FIFO) and excludes any row whose ``triaged_at`` is set,
+    matching the real repo.
+    """
+
+    def __init__(self) -> None:
+        self.failures: dict[UUID, _FailureState] = {}
+        self._next_seq: int = 0
+
+    async def create(
+        self,
+        *,
+        job_id: Optional[UUID],
+        raw_response: dict[str, Any],
+        schema_version: Optional[str],
+        error_message: str,
+    ) -> UUID:
+        fid = uuid4()
+        self.failures[fid] = _FailureState(
+            failure_id=fid,
+            job_id=job_id,
+            raw_response=raw_response,
+            schema_version=schema_version,
+            error_message=error_message,
+            _insert_seq=self._next_seq,
+        )
+        self._next_seq += 1
+        return fid
+
+    async def get(self, failure_id: UUID) -> Optional[_FailureState]:
+        return self.failures.get(failure_id)
+
+    async def list_unfixed(self, limit: int = 50) -> list[_FailureState]:
+        bounded_limit = max(1, min(limit, 500))
+        rows = [f for f in self.failures.values() if f.triaged_at is None]
+        rows.sort(key=lambda r: (r._insert_seq, r.failure_id))
+        return rows[:bounded_limit]
+
+    async def increment_retry(self, failure_id: UUID) -> None:
+        row = self.failures.get(failure_id)
+        if row is not None:
+            row.retry_count += 1
+
+    async def mark_triaged(
+        self,
+        failure_id: UUID,
+        *,
+        triaged_by: str,
+        notes: Optional[str] = None,
+    ) -> None:
+        row = self.failures.get(failure_id)
+        if row is None:
+            return
+        row.triaged_at = datetime.now(timezone.utc)
+        row.triaged_by = triaged_by
+        row.triage_notes = notes
+
+
 class FakeAuditRepo:
     def __init__(self) -> None:
         self.events: list[dict[str, Any]] = []
