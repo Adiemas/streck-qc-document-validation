@@ -1,4 +1,4 @@
-.PHONY: dev worker test test-unit test-replay test-contract test-integration test-live cli rules-check fixtures lint typecheck clean install
+.PHONY: dev worker migrate test test-unit test-replay test-contract test-integration test-live cli rules-check fixtures lint typecheck clean install
 
 install:
 	pip install -e ".[dev]"
@@ -9,6 +9,9 @@ dev:
 
 worker:
 	python -m app.workers.extraction_worker
+
+migrate:
+	alembic upgrade head
 
 test:
 	pytest tests/unit tests/replay -m "not live and not integration" -v
