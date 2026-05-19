@@ -1,0 +1,20 @@
+# Repo-root gitignore. Per-language ignores live in subdir .gitignore files
+# (e.g., QC-Document-Validation/.gitignore for the Python code).
+
+# Secrets / env
+.env
+.env.local
+.env.*.local
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log

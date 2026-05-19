@@ -1,0 +1,56 @@
+# Field-by-field comparison rules for the Streck QC verifier.
+#
+# Editable by the QC team; hot-reloaded on save (see app/services/rule_loader.py).
+#
+# CRITICAL — read before editing:
+#   - No severity tiering. Every rule is binary PASS/FAIL.
+#   - Production Order is always the source of truth; COC is what's being validated.
+#   - Every `field` listed here must exist in the extraction schema
+#     (see app/models/extraction.py and docs/04_DATA_MODELS_AND_SCHEMAS.md §1).
+#   - Comparison types supported: exact | semantic | date | numeric | prefix
+#
+# After editing: run `streck-qc rules check` to validate, then `streck-qc replay-all`
+# to confirm no fixture regressed.
+
+rules:
+  - field: lot_number
+    comparison: exact
+    description: "Lot numbers must match exactly across both documents. The primary identifier; mismatch is critical to catch."
+
+  - field: product_code
+    comparison: exact
+    description: "SKU codes must match exactly."
+
+  - field: product_name
+    comparison: semantic
+    description: "Allow minor formatting differences (trademark symbols, whitespace, casing)."
+
+  - field: manufacture_date
+    comparison: date
+    description: "Normalize both sides to ISO 8601 and compare."
+
+  - field: expiration_date
+    comparison: date
+    description: "Normalize both sides to ISO 8601 and compare. Primary use case for normalization."
+
+  - field: completion_date
+    comparison: date
+    description: "Normalize both sides to ISO 8601 and compare."
+
+  - field: quantity_produced
+    comparison: numeric
+    description: "Strip commas and whitespace; compare canonical decimal forms."
+
+  - field: unit_of_measure
+    comparison: exact
+    description: "e.g., 'vials', 'mL', 'tubes'."
+
+  - field: po_number
+    comparison: prefix
+    description: "COC may reference PO with prefix like 'PO-' or order suffix. Either side may be a prefix of the other."
+
+confidence_thresholds:
+  # Confidence levels below which the field is flagged for review even if values match.
+  # These affect ROUTING (auto-pass vs requires-review), NOT severity classification.
+  auto_pass: 0.85          # >= this: trust the extraction
+  require_review_below: 0.65  # < this: flag for human review even if matched

@@ -1,0 +1,68 @@
+# ── Python ──────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+
+# ── Virtual environments ────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── Environment + secrets ───────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# ── Docker volumes (postgres data, etc.) ────────────────────────────────
+.docker/
+
+# ── CLI / app output ────────────────────────────────────────────────────
+out/
+*.annotated.pdf
+
+# ── IDE / editor ────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# ── Test artifacts ──────────────────────────────────────────────────────
+.tox/
+.nox/
+.hypothesis/
+
+# Keep vcrpy cassettes (they're checked in by design)
+!tests/contract/cassettes/
+
+# ── Logs ────────────────────────────────────────────────────────────────
+*.log
+logs/
