@@ -36,9 +36,11 @@ the repo root.
 ## Common commands
 
 ```bash
-make test                       # unit + replay (~6s, no API cost)
+make test                       # unit + replay (no API, no Docker)
 make test-unit                  # unit only
 make test-replay                # replay only
+make test-integration           # Azurite + Postgres via testcontainers (needs Docker)
+make test-live                  # pytest -m live (real Anthropic API; costs money)
 make lint                       # ruff
 make typecheck                  # mypy
 
@@ -53,11 +55,32 @@ make worker                     # python -m app.workers.extraction_worker
 
 ## Status (as of 2026-05-19)
 
-V1 POC complete. 119 tests passing in ~6s.
+V1 POC + Phase 2 Sprints 1 and 2 complete on `phase-2-sprint-1` branch.
 
-**Phase 2 (Make V1 Deployable) is the active phase.** See
-`.planning/ROADMAP.md` for the ~35 items. Highest-urgency Sprint 1
-covers: `P2.A.1` (DB sessionmaker), `P2.B.1` (queue wiring), `P2.C.1`
-(first live Anthropic call), `P2.C.2` (first live Azurite cycle).
+**What now works end-to-end against fakes:**
+- FastAPI lifespan wires async SQLAlchemy engine + sessionmaker
+  (P2.A.1) and InMemoryJobQueue (P2.B.1)
+- Repos: FieldResultRepo.list (P2.A.3) + full DiscrepancyRepo
+  (P2.A.4) with `get_by_field_result` join
+- Orchestrator backfills lot_number/po_number after extraction (P2.D.1)
+  and persists a Discrepancy row per FAILed field (P2.D.2)
+- `GET /api/verifications/{id}` returns real field_results (P2.E.1);
+  `PATCH /api/field_results/{id}` resolves the real Discrepancy via
+  `get_by_field_result` and includes lot/field in the override alert (P2.E.3)
+- Integration test scaffolding: live Anthropic (P2.C.1, opt-in via
+  `-m live`) + Azurite (P2.C.2, testcontainers) + Postgres repo
+  round-trips (P2.A.8, testcontainers).
 
-After Sprint 1, the app actually serves real traffic end-to-end.
+**What still needs work in Phase 2:**
+- Alembic wiring around `migrations/0001_initial.sql` (P2.A.2)
+- Worker per-job AsyncSession lifecycle — `_main()` still raises (P2.B.2)
+- `WORKER_BACKEND={memory,redis}` flag (P2.B.4)
+- Remaining repos: AuditRepo.list, ExtractionRunRepo.get_for_job,
+  JobRepo.list (P2.A.5–7)
+- More endpoints: review queue list, reissue, debug trace/replay
+  (P2.E.2, P2.E.4–6)
+- CLI completion against real DB (P2.F)
+- React frontend (P2.G) — independent workstream
+- CI infrastructure (P2.H)
+
+See `.planning/ROADMAP.md` for the full list.

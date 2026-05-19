@@ -71,7 +71,32 @@ A complete end-to-end Python implementation of the V1 scope from
   `_StubQueue` override in a future cleanup)
 - ⚠️ Live integration tests written but not yet executed (P2.C.1 needs
   ANTHROPIC_API_KEY; P2.C.2 needs Docker)
-- Test count: **127 passing** in ~9s (was 119)
+
+**Sprint 2 (2026-05-19):** Repos + orchestrator + router surfaces.
+Commits `d4ddc64` (P2.A.3 + P2.A.4), `7d25f0b` (P2.D.1), `3a4486d`
+(P2.D.2), `8f28653` (P2.E.1), `5c09a6b` (P2.E.3). Plus
+`tests/integration/test_db.py` written (P2.A.8 partial — inert until
+testcontainers[postgres] lands in pyproject).
+
+- ✅ FieldResultRepo gained `.list(job_id)`; FakeFieldResultRepo mirrors
+- ✅ DiscrepancyRepo introduced with full surface
+  (create/get/get_by_field_result/set_resolution/list_open). Provider
+  in `app/dependencies.py`
+- ✅ ExtractionService backfills `lot_number` + `po_number` on the
+  parent job row after extraction (P2.D.1)
+- ✅ ExtractionService writes one Discrepancy row per FAILed field
+  (P2.D.2). Reviewer UI iterates via DiscrepancyRepo.list_open
+- ✅ `GET /api/verifications/{id}` now returns real field_results from
+  FieldResultRepo.list (no more empty placeholder)
+- ✅ `PATCH /api/field_results/{id}` resolves the real Discrepancy via
+  `get_by_field_result`, transitions OPEN → RESOLVED, and fires the
+  override alert with real lot/field/po/coc values. All "(pending
+  repo lookup)" placeholders are gone.
+- ⚠️ `tests/integration/test_db.py` covers every repo round-trip against
+  ephemeral Postgres. Inert until `testcontainers[postgres]>=4.0`
+  added to pyproject + installed.
+
+**Test count: 141 passing** in ~9s (was 119 → +22 across Sprint 1+2).
 
 ## What's deliberately V1-stubbed
 

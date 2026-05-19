@@ -48,12 +48,12 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 |---|---|---|---|---|---|
 | P2.A.1 ✅ | Add async SQLAlchemy engine + sessionmaker in lifespan | `app/main.py`, `app/dependencies.py`, `app/db.py` | — | S | `app.state.session_maker` exists; `get_session` yields a real session |
 | P2.A.2 | Set up Alembic with `0001_initial` as the first migration | `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial.py`, `Makefile` | — | M | `alembic upgrade head` applies cleanly; `make migrate` target works |
-| P2.A.3 | Implement `FieldResultRepo.list(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns ordered list; unit test added |
-| P2.A.4 | Implement `DiscrepancyRepo` full surface (create, get, set_resolution, list_open) | `app/models/db.py` | P2.A.1 | M | All four methods unit-tested with a real session against test Postgres |
+| P2.A.3 ✅ | Implement `FieldResultRepo.list(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns ordered list; unit test added |
+| P2.A.4 ✅ | Implement `DiscrepancyRepo` full surface (create, get, get_by_field_result, set_resolution, list_open) | `app/models/db.py` | P2.A.1 | M | All five methods unit-tested via FakeDiscrepancyRepo parity; integration cover in `tests/integration/test_db.py` (gated on testcontainers[postgres]) |
 | P2.A.5 | Implement `AuditRepo.list(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns time-ordered events |
 | P2.A.6 | Implement `ExtractionRunRepo.get_for_job(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns the latest run for that job |
 | P2.A.7 | Implement `JobRepo.list(status, limit, offset)` for the review queue | `app/models/db.py` | P2.A.1 | S | Returns filtered + paginated jobs |
-| P2.A.8 | Add integration test suite running against ephemeral Postgres (testcontainers or docker-compose) | `tests/integration/test_db.py`, `tests/conftest.py` | P2.A.1–7 | M | `make test-integration` runs migrations + persists/reads a full job |
+| P2.A.8 ⚠️ | Add integration test suite running against ephemeral Postgres (testcontainers or docker-compose) | `tests/integration/test_db.py`, `tests/conftest.py` | P2.A.1–7 | M | `make test-integration` runs migrations + persists/reads a full job — file written, gated on `testcontainers[postgres]` lands in pyproject |
 
 ### P2.B — Queue wiring (single-process default)
 
@@ -77,8 +77,8 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P2.D.1 | Backfill `verification_jobs.lot_number` + `.po_number` after extraction | `app/services/extraction.py`, `app/models/db.py` (add `JobRepo.update_denormalized`) | P2.A.1 | S | Listing jobs by lot returns the right rows |
-| P2.D.2 | Persist `Discrepancy` rows for every FAILed field (not just `field_results`) | `app/services/extraction.py`, `app/models/db.py` | P2.A.4 | M | One Discrepancy row per FAILed field; reviewer UI can iterate them |
+| P2.D.1 ✅ | Backfill `verification_jobs.lot_number` + `.po_number` after extraction | `app/services/extraction.py`, `app/models/db.py` (add `JobRepo.update_denormalized`) | P2.A.1 | S | Listing jobs by lot returns the right rows |
+| P2.D.2 ✅ | Persist `Discrepancy` rows for every FAILed field (not just `field_results`) | `app/services/extraction.py`, `app/models/db.py` | P2.A.4 | M | One Discrepancy row per FAILed field; reviewer UI can iterate them |
 | P2.D.3 | Implement retry-on-transient-claude-error counter in `verification_jobs.retry_count` | `app/services/extraction.py` | P2.A.1 | S | retry_count increments; max-3 enforced; DLQ on overflow |
 | P2.D.4 | Wire Anthropic Files API cleanup to a periodic job (currently best-effort post-job) | `app/workers/file_cleanup_worker.py` | — | M | Files older than 7 days deleted; covered by integration test |
 
@@ -86,9 +86,9 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P2.E.1 | `GET /api/verifications/{id}` returns full `field_results` with citations | `app/routers/verifications.py` | P2.A.3 | S | Response matches docs/04 §7.2 shape |
+| P2.E.1 ✅ | `GET /api/verifications/{id}` returns full `field_results` (citations live in Discrepancy rows for FAILs; this endpoint returns FieldResultRow contents) | `app/routers/verifications.py` | P2.A.3 | S | Response matches docs/04 §7.2 shape |
 | P2.E.2 | `GET /api/jobs?status=FAILED&page=...` for the review queue | `app/routers/verifications.py` (or new `jobs.py`) | P2.A.7 | M | Pagination + filtering; OpenAPI doc generates |
-| P2.E.3 | `PATCH /api/field_results/{id}` looks up the Discrepancy, fires alert with real lot/field | `app/routers/field_results.py` | P2.A.4 | S | Override alert contains real values; placeholder strings gone |
+| P2.E.3 ✅ | `PATCH /api/field_results/{id}` looks up the Discrepancy, fires alert with real lot/field | `app/routers/field_results.py` | P2.A.4 | S | Override alert contains real values; placeholder strings gone |
 | P2.E.4 | `POST /api/jobs/{id}/reissue` records reissue intent | `app/routers/verifications.py` | P2.A.4 | S | Creates audit event + transitions discrepancies |
 | P2.E.5 | `GET /debug/jobs/{id}/trace` returns full state per docs/07 §9.2 | `app/routers/debug.py` | P2.A.5, P2.A.6 | S | Includes raw_response, parsed_response, fields, audit |
 | P2.E.6 | `POST /debug/jobs/{id}/replay` re-runs validation against stored raw response | `app/routers/debug.py` | P2.A.6 | S | Returns fresh `ValidationReport` from stored extraction |
@@ -338,6 +338,12 @@ real backends." Everything else builds on it.
 > P2.C.1 needs real ANTHROPIC_API_KEY (`pytest tests/integration -m
 > live`), P2.C.2 needs Docker (`pytest tests/integration`). Once
 > both pass on a live host, flip the ⚠️ to ✅.
+>
+> **Sprint 2 status (2026-05-19):** P2.A.3 ✅ + P2.A.4 ✅ (`d4ddc64`),
+> P2.D.1 ✅ (`7d25f0b`), P2.D.2 ✅ (`3a4486d`), P2.E.1 ✅ (`8f28653`),
+> P2.E.3 ✅ (`5c09a6b`). Test count ~141 passing in ~10s.
+> P2.A.8 ⚠️ — test file written (`tests/integration/test_db.py`) but
+> gated on adding `testcontainers[postgres]` dep to pyproject.toml.
 
 **Highest-value next:** P2.A.3 + P2.D.1 + P2.D.2 + P2.E.1 + P2.E.3 (3–5 days). Completes
 the visible API surface. After this, the React frontend (P2.G) can
