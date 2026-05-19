@@ -1,0 +1,341 @@
+"""SQLAlchemy 2.0 async ORM tables + thin repo classes.
+
+Mirrors the DDL in `migrations/0001_initial.sql` and
+`docs/04_DATA_MODELS_AND_SCHEMAS.md` §5.
+
+Repos here are intentionally minimal — just enough surface for the
+extraction pipeline (P4) to persist a job end-to-end. Session factory
+construction is wired in P5 (app.config + app.main).
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Optional
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from app.models.extraction import FieldResult
+
+
+# ============================================================
+# Declarative base
+# ============================================================
+
+
+class Base(DeclarativeBase):
+    """Base class for all ORM-mapped tables."""
+
+
+# ============================================================
+# Tables
+# ============================================================
+
+
+class VerificationJobRow(Base):
+    """One row per upload pair. See migrations/0001_initial.sql."""
+
+    __tablename__ = "verification_jobs"
+
+    job_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    submitted_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("NOW()")
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    lot_number: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    po_number: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    po_blob_url: Mapped[str] = mapped_column(Text, nullable=False)
+    coc_blob_url: Mapped[str] = mapped_column(Text, nullable=False)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class ExtractionRunRow(Base):
+    """Raw Claude response and usage metadata, one row per extraction call."""
+
+    __tablename__ = "extraction_runs"
+
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    job_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("verification_jobs.job_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    raw_response: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    parsed_response: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("NOW()")
+    )
+
+
+class ExtractedFieldRow(Base):
+    """Flattened per-(job, document, field) extraction record."""
+
+    __tablename__ = "extracted_fields"
+
+    field_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    job_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("verification_jobs.job_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    document_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    field_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    raw_value_seen: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    confidence: Mapped[float] = mapped_column(Numeric(4, 3), nullable=False)
+    citation: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+
+
+class FieldResultRow(Base):
+    """Per-field PASS/FAIL outcome from the validation engine."""
+
+    __tablename__ = "field_results"
+
+    result_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    job_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("verification_jobs.job_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(8), nullable=False)
+    comparison_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    low_confidence_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("NOW()")
+    )
+
+
+class DiscrepancyRow(Base):
+    """Failed-field record with reviewer context."""
+
+    __tablename__ = "discrepancies"
+
+    discrepancy_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    job_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("verification_jobs.job_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    po_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    coc_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    po_raw_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    coc_raw_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    comparison_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    po_citation: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    coc_citation: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    low_confidence_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="OPEN")
+    resolution_action: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("NOW()")
+    )
+
+
+class AuditLogRow(Base):
+    """Append-only event stream."""
+
+    __tablename__ = "audit_log"
+
+    audit_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("verification_jobs.job_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("NOW()")
+    )
+
+
+class ExtractionFailureRow(Base):
+    """Quarantine table for schema-violation cases."""
+
+    __tablename__ = "extraction_failures"
+
+    failure_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    job_id: Mapped[Optional[UUID]] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("verification_jobs.job_id"),
+        nullable=True,
+    )
+    raw_response: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    schema_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    triaged_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    triaged_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    triage_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("NOW()")
+    )
+
+
+# ============================================================
+# Minimal repository classes
+# ============================================================
+#
+# Each repo takes an AsyncSession in its constructor. Higher-level code
+# (services) is responsible for transaction boundaries.
+#
+# Surface intentionally narrow — expand in later phases as needed.
+
+
+class JobRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def create(
+        self,
+        job_id: UUID,
+        submitted_by: str,
+        po_blob_url: str,
+        coc_blob_url: str,
+    ) -> None:
+        row = VerificationJobRow(
+            job_id=job_id,
+            status="PENDING",
+            submitted_by=submitted_by,
+            po_blob_url=po_blob_url,
+            coc_blob_url=coc_blob_url,
+        )
+        self._s.add(row)
+        await self._s.flush()
+
+    async def get(self, job_id: UUID) -> Optional[VerificationJobRow]:
+        return await self._s.get(VerificationJobRow, job_id)
+
+    async def update_status(self, job_id: UUID, status: str) -> None:
+        row = await self.get(job_id)
+        if row is not None:
+            row.status = status
+            await self._s.flush()
+
+    async def set_completed(self, job_id: UUID) -> None:
+        row = await self.get(job_id)
+        if row is not None:
+            row.completed_at = datetime.utcnow()
+            await self._s.flush()
+
+
+class ExtractionRunRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def insert(
+        self,
+        job_id: UUID,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        cache_read_tokens: int,
+        cache_write_tokens: int,
+        latency_ms: int,
+        raw_response: dict[str, Any],
+        parsed_response: dict[str, Any],
+    ) -> UUID:
+        row = ExtractionRunRow(
+            job_id=job_id,
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cache_read_tokens,
+            cache_write_tokens=cache_write_tokens,
+            latency_ms=latency_ms,
+            raw_response=raw_response,
+            parsed_response=parsed_response,
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row.run_id
+
+
+class FieldResultRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def insert_many(self, job_id: UUID, results: list[FieldResult]) -> None:
+        for r in results:
+            self._s.add(
+                FieldResultRow(
+                    job_id=job_id,
+                    field_name=r.field_name,
+                    status=r.status.value,
+                    comparison_type=r.comparison_type.value,
+                    explanation=r.explanation,
+                    low_confidence_flag=r.low_confidence_flag,
+                )
+            )
+        await self._s.flush()
+
+
+class AuditRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def insert(
+        self,
+        job_id: Optional[UUID],
+        actor: str,
+        action: str,
+        payload: Optional[dict[str, Any]] = None,
+    ) -> None:
+        self._s.add(
+            AuditLogRow(
+                job_id=job_id,
+                actor=actor,
+                action=action,
+                payload=payload or {},
+            )
+        )
+        await self._s.flush()
