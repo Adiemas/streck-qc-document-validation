@@ -139,3 +139,21 @@ class RedisJobQueue(JobQueue):
             await self._r.aclose()
         except AttributeError:
             await self._r.close()
+
+
+# ============================================================
+# Factory
+# ============================================================
+
+
+def build_job_queue(settings) -> JobQueue:
+    """Construct the JobQueue implementation selected by settings.
+
+    Keeps queue-backend knowledge in the queue module so callers
+    (`app/main.py` lifespan, `extraction_worker._main`) don't have to
+    know about the available backends. Validation of the string value
+    happens in `Settings._check_worker_backend`; this function trusts it.
+    """
+    if settings.worker_backend == "redis":
+        return RedisJobQueue.from_url(settings.redis_url)
+    return InMemoryJobQueue()

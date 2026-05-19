@@ -5,7 +5,11 @@ that have no sensible default (notably ANTHROPIC_API_KEY).
 """
 from __future__ import annotations
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+_VALID_WORKER_BACKENDS = ("memory", "redis")
 
 
 class Settings(BaseSettings):
@@ -31,6 +35,20 @@ class Settings(BaseSettings):
 
     # ── Queue ───────────────────────────────────────────────────────────
     redis_url: str = "redis://localhost:6379/0"
+
+    # ── Queue backend ───────────────────────────────────────────────────
+    # "memory" (default, dev/test single-process) | "redis" (multi-worker).
+    # See app/workers/CLAUDE.md and app/workers/queue.py::build_job_queue.
+    worker_backend: str = "memory"
+
+    @field_validator("worker_backend")
+    @classmethod
+    def _check_worker_backend(cls, v: str) -> str:
+        if v not in _VALID_WORKER_BACKENDS:
+            raise ValueError(
+                f"worker_backend must be one of {_VALID_WORKER_BACKENDS}, got {v!r}"
+            )
+        return v
 
     # ── Blob storage (Azurite default) ──────────────────────────────────
     azure_storage_conn: str = (

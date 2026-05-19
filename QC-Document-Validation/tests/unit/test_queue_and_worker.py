@@ -9,8 +9,14 @@ import asyncio
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import ValidationError
 
-from app.workers.queue import InMemoryJobQueue
+from app.config import Settings
+from app.workers.queue import (
+    InMemoryJobQueue,
+    RedisJobQueue,
+    build_job_queue,
+)
 from app.workers.extraction_worker import run_worker
 
 
@@ -119,3 +125,32 @@ async def test_worker_routes_exceptions_to_dlq_and_keeps_going():
     assert "kaboom" in q.dlq[0][1]
     # Second job still processed
     assert processed[1] == ids[1]
+
+
+# ============================================================
+# Queue factory + WORKER_BACKEND setting (P2.B.4)
+# ============================================================
+
+
+def test_build_job_queue_returns_in_memory_for_memory_backend():
+    s = Settings(worker_backend="memory")
+    q = build_job_queue(s)
+    try:
+        assert isinstance(q, InMemoryJobQueue)
+    finally:
+        # Best-effort cleanup; InMemoryJobQueue.close is sync-safe enough
+        # for test scope but we don't await it here (no event loop running).
+        pass
+
+
+def test_build_job_queue_returns_redis_for_redis_backend():
+    s = Settings(worker_backend="redis", redis_url="redis://localhost:6379/0")
+    q = build_job_queue(s)
+    # RedisJobQueue.from_url just constructs a client; no live connection
+    # is opened until the first BLPOP, so this is safe without a real Redis.
+    assert isinstance(q, RedisJobQueue)
+
+
+def test_config_rejects_invalid_worker_backend():
+    with pytest.raises(ValidationError):
+        Settings(worker_backend="invalid")
