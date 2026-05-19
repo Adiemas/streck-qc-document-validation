@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.middleware.context import JobContextMiddleware, configure_logging
-from app.routers import debug, field_results, files, uploads, verifications
+from app.routers import debug, field_results, files, jobs, uploads, verifications
 
 configure_logging()
 log = structlog.get_logger()
@@ -99,6 +99,7 @@ app.include_router(uploads.router)
 app.include_router(verifications.router)
 app.include_router(field_results.router)
 app.include_router(files.router)
+app.include_router(jobs.router)
 
 # Debug router only in non-production
 if settings.environment != "production":

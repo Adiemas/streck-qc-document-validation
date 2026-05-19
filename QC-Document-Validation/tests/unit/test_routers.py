@@ -796,3 +796,100 @@ def test_upload_with_idempotency_key_mismatch_returns_409(client: TestClient):
     # No second job created or enqueued.
     assert len(client.fakes["job_repo"].jobs) == 1
     assert len(client.fakes["queue"].enqueued) == 1
+
+
+# ============================================================
+# GET /api/jobs  (P2.E.2 — review queue list)
+# ============================================================
+
+
+def _seed_job(
+    client: TestClient,
+    *,
+    status: str = "PENDING",
+    lot_number: str | None = None,
+    po_number: str | None = None,
+) -> UUID:
+    """Helper: seed a job directly through the fake repo + apply status/denorm.
+
+    Bypasses ``POST /api/verifications`` so tests can stack jobs into the
+    queue without spinning the upload flow N times.
+    """
+    import asyncio
+
+    job_id = uuid4()
+    repo = client.fakes["job_repo"]
+    asyncio.run(
+        repo.create(
+            job_id=job_id,
+            submitted_by="qc@streck.local",
+            po_blob_url="blob://po",
+            coc_blob_url="blob://coc",
+        )
+    )
+    asyncio.run(repo.update_status(job_id, status))
+    if lot_number is not None or po_number is not None:
+        asyncio.run(repo.update_denormalized(job_id, lot_number, po_number))
+    return job_id
+
+
+def test_list_jobs_empty_when_no_jobs(client: TestClient):
+    """Fresh repo → empty list, pagination metadata still present."""
+    r = client.get("/api/jobs")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["jobs"] == []
+    assert body["count"] == 0
+    assert body["limit"] == 50
+    assert body["offset"] == 0
+
+
+def test_list_jobs_returns_newest_first(client: TestClient):
+    """Multiple jobs → newest-first ordering, full summary shape."""
+    j1 = _seed_job(client, status="PENDING", lot_number="LOT-1", po_number="PO-1")
+    j2 = _seed_job(client, status="FAILED", lot_number="LOT-2", po_number="PO-2")
+    j3 = _seed_job(client, status="PASSED", lot_number="LOT-3", po_number="PO-3")
+
+    r = client.get("/api/jobs")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 3
+    # Newest first — j3 was inserted last.
+    ids = [j["job_id"] for j in body["jobs"]]
+    assert ids == [str(j3), str(j2), str(j1)]
+    # Summary shape includes denormalized fields.
+    assert body["jobs"][0]["lot_number"] == "LOT-3"
+    assert body["jobs"][0]["po_number"] == "PO-3"
+    assert body["jobs"][0]["status"] == "PASSED"
+    assert body["jobs"][0]["submitted_by"] == "qc@streck.local"
+
+
+def test_list_jobs_filters_by_status(client: TestClient):
+    """`?status=FAILED` narrows to one status."""
+    _seed_job(client, status="PENDING")
+    j_failed = _seed_job(client, status="FAILED")
+    _seed_job(client, status="PASSED")
+
+    r = client.get("/api/jobs?status=FAILED")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 1
+    assert body["jobs"][0]["job_id"] == str(j_failed)
+    assert body["jobs"][0]["status"] == "FAILED"
+
+
+def test_list_jobs_respects_limit_and_offset(client: TestClient):
+    """Pagination clamps and slices the result set."""
+    seeded = [_seed_job(client, status="PENDING") for _ in range(5)]
+    # Insertion order: seeded[0]..seeded[4]. Newest-first means seeded[4]
+    # comes first; with limit=2 offset=1 we should get seeded[3], seeded[2].
+    r = client.get("/api/jobs?limit=2&offset=1")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 2
+    assert body["limit"] == 2
+    assert body["offset"] == 1
+    ids = [j["job_id"] for j in body["jobs"]]
+    assert ids == [str(seeded[3]), str(seeded[2])]
+
+
