@@ -4,9 +4,26 @@ Used by ExtractionService tests. No HTTP, no SDK calls.
 """
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable
 
 from app.models.extraction import CrossDocumentExtraction
+
+
+@dataclass
+class FakeFile:
+    """Minimal stand-in for an Anthropic SDK file object.
+
+    Real SDK exposes additional fields (``filename``, ``size_bytes``,
+    etc.); we only need ``id`` and ``created_at`` for cleanup-worker
+    tests. ``created_at`` is intentionally typed as ``Any`` so individual
+    tests can use either a Unix timestamp (int/float) or a ``datetime``
+    — the worker handles both shapes defensively.
+    """
+
+    id: str
+    created_at: Any = None
+    filename: str | None = None
 
 
 class FakeAnthropicClient:
@@ -14,8 +31,11 @@ class FakeAnthropicClient:
 
     def __init__(
         self,
-        extraction: CrossDocumentExtraction,
+        extraction: CrossDocumentExtraction | None = None,
         usage: dict[str, Any] | None = None,
+        *,
+        files: list[FakeFile] | None = None,
+        delete_file_raises: Callable[[str], BaseException | None] | None = None,
     ) -> None:
         self._extraction = extraction
         self._usage = usage or {
@@ -29,13 +49,38 @@ class FakeAnthropicClient:
         self.deleted: list[str] = []
         self.extract_calls: list[tuple[str, str]] = []  # (po_file_id, coc_file_id)
 
+        # ── Files-cleanup-worker (P2.D.4) test surface ────────────────
+        # ``_files`` is mutated by ``delete_file`` so list_files reflects
+        # the deletion if a test calls list_files again. ``list_calls``
+        # and ``delete_calls`` track invocations explicitly for asserts.
+        self._files: list[FakeFile] = list(files) if files else []
+        self._delete_file_raises = delete_file_raises
+        self.list_calls: int = 0
+        self.delete_calls: list[str] = []
+
     async def upload_pdf(self, pdf_bytes: bytes, filename: str) -> str:
         self.uploaded.append((filename, len(pdf_bytes)))
         # Return a deterministic file_id based on filename
         return f"file_{filename}_id"
 
     async def delete_file(self, file_id: str) -> None:
+        # Tests for the cleanup worker can inject failures here while
+        # still exercising the success path for the remaining files in
+        # the same tick.
+        self.delete_calls.append(file_id)
+        if self._delete_file_raises is not None:
+            exc = self._delete_file_raises(file_id)
+            if exc is not None:
+                raise exc
         self.deleted.append(file_id)
+        # Drop from the simulated listing so a follow-up list_files call
+        # reflects reality.
+        self._files = [f for f in self._files if f.id != file_id]
+
+    async def list_files(self) -> list[FakeFile]:
+        """Stand-in for ``AnthropicClient.list_files`` (P2.D.4)."""
+        self.list_calls += 1
+        return list(self._files)
 
     async def extract_cross_document(
         self,
@@ -43,5 +88,10 @@ class FakeAnthropicClient:
         coc_file_id: str,
         extraction_prompt: str,
     ) -> tuple[CrossDocumentExtraction, dict[str, Any]]:
+        if self._extraction is None:
+            raise RuntimeError(
+                "FakeAnthropicClient was constructed without an extraction; "
+                "pass one in if you intend to call extract_cross_document."
+            )
         self.extract_calls.append((po_file_id, coc_file_id))
         return self._extraction, dict(self._usage)

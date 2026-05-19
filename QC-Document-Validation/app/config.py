@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     anthropic_max_tokens: int = 4096
     anthropic_use_files_api: bool = True
 
+    # ── File cleanup ────────────────────────────────────────────────────
+    # Periodic safety-net worker (P2.D.4) deletes Anthropic Files API
+    # uploads older than this; Anthropic itself auto-expires at ~24h, and
+    # ExtractionService deletes best-effort post-job, so this is purely a
+    # belt-and-suspenders cleanup.
+    file_cleanup_max_age_days: int = 7
+
     # ── Database ────────────────────────────────────────────────────────
     database_url: str = "postgresql+asyncpg://streck:streck@localhost:5432/streckqc"
 
