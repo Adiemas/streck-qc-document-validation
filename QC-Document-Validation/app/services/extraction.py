@@ -24,6 +24,7 @@ from uuid import UUID
 
 import structlog
 
+from app.config import settings
 from app.integrations.anthropic_client import AnthropicClient, SchemaViolationError
 from app.integrations.blob_storage import BlobStore
 from app.models.db import (
@@ -40,6 +41,39 @@ from app.services.notifications import FailedFieldInfo, INotificationService
 from app.services.validation import ValidationEngine
 
 log = structlog.get_logger()
+
+
+def _is_transient_anthropic_error(exc: BaseException) -> bool:
+    """Classify an exception as a transient Anthropic SDK failure (P2.D.3).
+
+    "Transient" means worth retrying:
+
+    - ``RateLimitError`` (HTTP 429)
+    - ``APIConnectionError`` / ``APITimeoutError`` (network)
+    - ``APIStatusError`` with a 5xx ``status_code``
+
+    Anything else — including 4xx ``APIStatusError`` (BadRequest,
+    Unauthorized, etc.) and non-SDK exceptions like ``ValueError`` — is
+    *not* transient and should not increment the retry counter.
+
+    The anthropic SDK is imported lazily so the helper stays cheap to
+    call and tests that don't exercise the SDK pay no import cost.
+    ``status_code`` is read defensively via ``getattr`` because
+    different SDK versions surface it differently.
+    """
+    try:
+        import anthropic  # local import — only paid on actual error path
+    except Exception:  # pragma: no cover — anthropic is a hard dep, but be safe
+        return False
+
+    if isinstance(exc, (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.APITimeoutError)):
+        return True
+    if isinstance(exc, anthropic.APIStatusError):
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int) and status >= 500:
+            return True
+        return False
+    return False
 
 
 class ExtractionService:
@@ -63,6 +97,7 @@ class ExtractionService:
         notifications: INotificationService,
         extraction_failure_repo: ExtractionFailureRepo | None = None,
         extraction_prompt_path: str = "config/prompts/extraction.md",
+        max_retries: int | None = None,
     ) -> None:
         self.anthropic = anthropic
         self.blob = blob
@@ -80,6 +115,12 @@ class ExtractionService:
         # extraction worker) always passes a real repo.
         self.extraction_failure_repo = extraction_failure_repo
         self._extraction_prompt_path = extraction_prompt_path
+        # P2.D.3: cap on transient retries before DLQ. ``None`` falls
+        # back to the module-level Settings singleton so tests can
+        # inject a small value without monkeypatching env.
+        self._max_retries = (
+            max_retries if max_retries is not None else settings.max_job_retries
+        )
 
     # ------------------------------------------------------------------ #
     # Pipeline
@@ -147,6 +188,74 @@ class ExtractionService:
                 fields_with_low_confidence=0,
                 validated_at=datetime.now(timezone.utc),
             )
+        except Exception as exc:
+            # P2.D.3: Transient-error retry counter + DLQ.
+            #
+            # The AnthropicClient chokepoint already exhausts its
+            # internal tenacity retries before the exception reaches
+            # here — by this point retrying is a *job-level* decision.
+            # We bump ``verification_jobs.retry_count``; if we're still
+            # under the cap, re-raise so the worker's bubble-DLQ path
+            # requeues. If we've hit the cap, transition to
+            # ``FAILED_PERMANENTLY`` and *swallow* the exception so the
+            # worker doesn't pile a separate DLQ event on top.
+            #
+            # Non-transient errors (4xx, ValueError, etc.) skip the
+            # counter entirely and bubble unchanged — those are bugs,
+            # not infrastructure flakes, and shouldn't burn retry
+            # budget.
+            if not _is_transient_anthropic_error(exc):
+                raise
+            new_count = await self.job_repo.increment_retry(job_id)
+            await self.audit.record(
+                job_id,
+                "system",
+                "EXTRACTION_TRANSIENT_FAILURE",
+                payload={
+                    "retry_count": new_count,
+                    "error": str(exc)[:200],
+                },
+            )
+            if new_count >= self._max_retries:
+                await self.job_repo.update_status(job_id, "FAILED_PERMANENTLY")
+                await self.job_repo.set_completed(job_id)
+                await self.audit.record(
+                    job_id,
+                    "system",
+                    "EXTRACTION_DLQ",
+                    payload={
+                        "retry_count": new_count,
+                        "max_retries": self._max_retries,
+                        "error": str(exc)[:200],
+                    },
+                )
+                log.error(
+                    "extraction_dlq",
+                    job_id=str(job_id),
+                    retry_count=new_count,
+                    error=str(exc),
+                )
+                # Cleanup uploaded files best-effort, mirroring the
+                # quarantine branch — same reasoning, no caller wants
+                # leaked file_ids.
+                await asyncio.gather(
+                    self.anthropic.delete_file(po_file_id),
+                    self.anthropic.delete_file(coc_file_id),
+                    return_exceptions=True,
+                )
+                return ValidationReport(
+                    job_id=str(job_id),
+                    overall_status=FieldStatus.FAIL,
+                    field_results=[],
+                    fields_checked=0,
+                    fields_passed=0,
+                    fields_failed=0,
+                    fields_with_low_confidence=0,
+                    validated_at=datetime.now(timezone.utc),
+                )
+            # Under the cap — re-raise so the worker requeues via DLQ
+            # (which today is the requeue path).
+            raise
         latency_ms = int((time.monotonic() - t0) * 1000)
 
         # 4. Persist the raw run

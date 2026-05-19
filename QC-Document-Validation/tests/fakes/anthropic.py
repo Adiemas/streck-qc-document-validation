@@ -36,6 +36,7 @@ class FakeAnthropicClient:
         *,
         files: list[FakeFile] | None = None,
         delete_file_raises: Callable[[str], BaseException | None] | None = None,
+        errors_to_raise: list[BaseException] | None = None,
     ) -> None:
         self._extraction = extraction
         self._usage = usage or {
@@ -48,6 +49,13 @@ class FakeAnthropicClient:
         self.uploaded: list[tuple[str, int]] = []   # (filename, size)
         self.deleted: list[str] = []
         self.extract_calls: list[tuple[str, str]] = []  # (po_file_id, coc_file_id)
+        # P2.D.3: FIFO queue of exceptions to raise on successive
+        # ``extract_cross_document`` calls. Each entry is popped on the
+        # call that would otherwise return the extraction; once the
+        # queue is empty, behavior reverts to the normal success path.
+        # Lets tests exercise transient-failure retry loops without
+        # rebuilding the whole fake.
+        self._errors_to_raise: list[BaseException] = list(errors_to_raise or [])
 
         # ── Files-cleanup-worker (P2.D.4) test surface ────────────────
         # ``_files`` is mutated by ``delete_file`` so list_files reflects
@@ -88,10 +96,15 @@ class FakeAnthropicClient:
         coc_file_id: str,
         extraction_prompt: str,
     ) -> tuple[CrossDocumentExtraction, dict[str, Any]]:
+        self.extract_calls.append((po_file_id, coc_file_id))
+        # Errors-to-raise queue (P2.D.3): pop one off per call until
+        # empty. Tracked in ``extract_calls`` *before* raising so tests
+        # can assert call counts even on the error path.
+        if self._errors_to_raise:
+            raise self._errors_to_raise.pop(0)
         if self._extraction is None:
             raise RuntimeError(
                 "FakeAnthropicClient was constructed without an extraction; "
                 "pass one in if you intend to call extract_cross_document."
             )
-        self.extract_calls.append((po_file_id, coc_file_id))
         return self._extraction, dict(self._usage)

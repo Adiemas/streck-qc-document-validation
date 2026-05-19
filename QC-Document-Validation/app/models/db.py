@@ -268,6 +268,29 @@ class JobRepo:
             row.completed_at = datetime.now(timezone.utc)
             await self._s.flush()
 
+    async def increment_retry(self, job_id: UUID) -> int:
+        """Bump ``retry_count`` and return the new value.
+
+        Called by ``ExtractionService.process_job`` (P2.D.3) on each
+        transient Anthropic failure. The orchestrator uses the returned
+        value to decide whether to keep retrying (re-raise → worker
+        requeue) or to DLQ the job by transitioning it to
+        ``FAILED_PERMANENTLY``.
+
+        Distinct from ``ExtractionFailureRepo.increment_retry`` which
+        operates on the ``extraction_failures`` quarantine table —
+        different table, different counter, different purpose.
+
+        Returns ``0`` if the job row is missing (defensive — caller can
+        treat that as "no retries observed").
+        """
+        row = await self.get(job_id)
+        if row is None:
+            return 0
+        row.retry_count = (row.retry_count or 0) + 1
+        await self._s.flush()
+        return row.retry_count
+
     async def update_denormalized(
         self,
         job_id: UUID,

@@ -17,10 +17,13 @@ from uuid import uuid4
 
 import pytest
 
+import anthropic
+import httpx
+
 from app.integrations.anthropic_client import SchemaViolationError
 from app.models.enums import FieldStatus
 from app.services.audit import AuditService
-from app.services.extraction import ExtractionService
+from app.services.extraction import ExtractionService, _is_transient_anthropic_error
 from app.services.rule_loader import RuleLoader
 from app.services.validation import ValidationEngine
 from tests.fakes.anthropic import FakeAnthropicClient
@@ -545,3 +548,217 @@ async def test_schema_violation_without_failure_repo_still_quarantines_status(va
     await svc.process_job(job_id)
 
     assert job_repo.jobs[job_id].status == "QUARANTINED"
+
+
+# ============================================================
+# P2.D.3 — Transient-error retry counter + DLQ
+# ============================================================
+
+
+def _http_response(status_code: int) -> httpx.Response:
+    return httpx.Response(
+        status_code,
+        request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"),
+    )
+
+
+def _rate_limit_error() -> anthropic.RateLimitError:
+    return anthropic.RateLimitError(
+        message="rate limited", response=_http_response(429), body=None
+    )
+
+
+@pytest.mark.parametrize(
+    "exc_factory,expected",
+    [
+        (lambda: anthropic.RateLimitError(message="x", response=_http_response(429), body=None), True),
+        (lambda: anthropic.APIConnectionError(request=_http_response(500).request), True),
+        (lambda: anthropic.APITimeoutError(request=_http_response(500).request), True),
+        (lambda: anthropic.APIStatusError(message="x", response=_http_response(500), body=None), True),
+        (lambda: anthropic.APIStatusError(message="x", response=_http_response(503), body=None), True),
+        (lambda: anthropic.APIStatusError(message="x", response=_http_response(400), body=None), False),
+        (lambda: anthropic.APIStatusError(message="x", response=_http_response(404), body=None), False),
+        (lambda: ValueError("nope"), False),
+        (lambda: RuntimeError("nope"), False),
+    ],
+)
+def test_is_transient_anthropic_error(exc_factory, expected):
+    """P2.D.3: classify which exceptions warrant retry-counter bumps.
+
+    Transient = network/rate-limit/5xx — worth retrying. Non-transient =
+    4xx + non-SDK errors — bugs, not flakes, shouldn't burn retry budget.
+    """
+    assert _is_transient_anthropic_error(exc_factory()) is expected
+
+
+@pytest.mark.asyncio
+async def test_transient_failure_increments_retry_count_and_reraises(validator):
+    """P2.D.3: on a transient Anthropic error below the cap, the
+    orchestrator must bump ``retry_count`` and re-raise so the worker's
+    bubble-DLQ path requeues the job for another attempt.
+    """
+    extraction = build_extraction()
+    (
+        job_id,
+        anthropic_fake,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
+    # Queue one rate-limit error — first extract call raises it, no
+    # retry budget would survive a second call in this test.
+    anthropic_fake._errors_to_raise.append(_rate_limit_error())
+
+    svc = ExtractionService(
+        anthropic=anthropic_fake,
+        blob=blob,
+        validator=validator,
+        job_repo=job_repo,
+        run_repo=run_repo,
+        field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
+        audit=AuditService(audit_repo),
+        notifications=notif,
+        max_retries=5,  # high enough that 1 failure is well below cap
+    )
+
+    with pytest.raises(anthropic.RateLimitError):
+        await svc.process_job(job_id)
+
+    assert job_repo.jobs[job_id].retry_count == 1
+    # Job status is *not* moved to FAILED_PERMANENTLY — re-raise means
+    # the worker will requeue. The last status the service set was
+    # EXTRACTING.
+    assert job_repo.jobs[job_id].status == "EXTRACTING"
+    # Audit captures the transient-failure event with the new count.
+    transient_events = [
+        e for e in audit_repo.events if e["action"] == "EXTRACTION_TRANSIENT_FAILURE"
+    ]
+    assert len(transient_events) == 1
+    assert transient_events[0]["payload"]["retry_count"] == 1
+    # No DLQ event yet — we're still under the cap.
+    assert not any(e["action"] == "EXTRACTION_DLQ" for e in audit_repo.events)
+
+
+@pytest.mark.asyncio
+async def test_transient_failure_hits_max_retries_dlqs(validator):
+    """P2.D.3: once ``retry_count`` reaches ``max_retries``, the
+    orchestrator must transition the job to ``FAILED_PERMANENTLY``,
+    audit the DLQ event, and *swallow* the exception so the worker
+    doesn't pile a second DLQ on top.
+    """
+    extraction = build_extraction()
+    job_id_1 = uuid4()
+    po_url = f"fake://sources/jobs/{job_id_1}/po.pdf"
+    coc_url = f"fake://sources/jobs/{job_id_1}/coc.pdf"
+
+    job_repo = FakeJobRepo()
+    await job_repo.create(
+        job_id=job_id_1,
+        submitted_by="qa@streck.com",
+        po_blob_url=po_url,
+        coc_blob_url=coc_url,
+    )
+    blob = FakeBlobStore({po_url: b"%PDF-fake-po", coc_url: b"%PDF-fake-coc"})
+    # Three transient failures lined up — at max_retries=2, the 1st and
+    # 2nd raise, the 3rd swallows.
+    anthropic_fake = FakeAnthropicClient(
+        extraction,
+        errors_to_raise=[
+            _rate_limit_error(),
+            _rate_limit_error(),
+            _rate_limit_error(),
+        ],
+    )
+    run_repo = FakeExtractionRunRepo()
+    fr_repo = FakeFieldResultRepo()
+    disc_repo = FakeDiscrepancyRepo()
+    audit_repo = FakeAuditRepo()
+    notif = FakeNotificationService()
+
+    svc = ExtractionService(
+        anthropic=anthropic_fake,
+        blob=blob,
+        validator=validator,
+        job_repo=job_repo,
+        run_repo=run_repo,
+        field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
+        audit=AuditService(audit_repo),
+        notifications=notif,
+        max_retries=2,
+    )
+
+    # 1st pass: bump to 1, re-raise.
+    with pytest.raises(anthropic.RateLimitError):
+        await svc.process_job(job_id_1)
+    assert job_repo.jobs[job_id_1].retry_count == 1
+
+    # 2nd pass: bump to 2 (== max_retries), should DLQ and swallow.
+    report = await svc.process_job(job_id_1)
+    assert job_repo.jobs[job_id_1].retry_count == 2
+    assert job_repo.jobs[job_id_1].status == "FAILED_PERMANENTLY"
+    assert job_repo.jobs[job_id_1].completed_at is not None
+    # Synthetic empty report returned, not a raise.
+    assert report.fields_checked == 0
+    assert report.overall_status == FieldStatus.FAIL
+
+    # Audit: one TRANSIENT_FAILURE per attempt, exactly one DLQ event.
+    transient_events = [
+        e for e in audit_repo.events if e["action"] == "EXTRACTION_TRANSIENT_FAILURE"
+    ]
+    dlq_events = [e for e in audit_repo.events if e["action"] == "EXTRACTION_DLQ"]
+    assert len(transient_events) == 2
+    assert len(dlq_events) == 1
+    assert dlq_events[0]["payload"]["retry_count"] == 2
+    assert dlq_events[0]["payload"]["max_retries"] == 2
+
+
+@pytest.mark.asyncio
+async def test_non_transient_error_does_not_increment_retry(validator):
+    """P2.D.3: a non-transient error (ValueError, 4xx, etc.) must bubble
+    unchanged without touching ``retry_count``. Those are bugs, not
+    flakes, and shouldn't consume retry budget.
+    """
+    extraction = build_extraction()
+    (
+        job_id,
+        anthropic_fake,
+        blob,
+        job_repo,
+        run_repo,
+        fr_repo,
+        disc_repo,
+        audit_repo,
+        notif,
+    ) = await _wire(extraction)
+    # A plain ValueError — not transient by our classifier.
+    anthropic_fake._errors_to_raise.append(ValueError("malformed prompt"))
+
+    svc = ExtractionService(
+        anthropic=anthropic_fake,
+        blob=blob,
+        validator=validator,
+        job_repo=job_repo,
+        run_repo=run_repo,
+        field_result_repo=fr_repo,
+        discrepancy_repo=disc_repo,
+        audit=AuditService(audit_repo),
+        notifications=notif,
+        max_retries=3,
+    )
+
+    with pytest.raises(ValueError):
+        await svc.process_job(job_id)
+
+    # Retry counter untouched.
+    assert job_repo.jobs[job_id].retry_count == 0
+    # No transient or DLQ audit events.
+    assert not any(
+        e["action"] in ("EXTRACTION_TRANSIENT_FAILURE", "EXTRACTION_DLQ")
+        for e in audit_repo.events
+    )

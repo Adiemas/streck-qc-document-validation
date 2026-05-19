@@ -24,6 +24,7 @@ class _JobState:
     completed_at: Optional[datetime] = None
     lot_number: Optional[str] = None
     po_number: Optional[str] = None
+    retry_count: int = 0
     # Monotonic insertion counter — used by ``FakeJobRepo.list`` to mimic
     # ``submitted_at DESC`` ordering without faking timestamps. Newer rows
     # get larger values.
@@ -74,6 +75,13 @@ class FakeJobRepo:
         if job_id in self.jobs:
             self.jobs[job_id].lot_number = lot_number
             self.jobs[job_id].po_number = po_number
+
+    async def increment_retry(self, job_id: UUID) -> int:
+        """In-memory mirror of ``JobRepo.increment_retry`` (P2.D.3)."""
+        if job_id not in self.jobs:
+            return 0
+        self.jobs[job_id].retry_count += 1
+        return self.jobs[job_id].retry_count
 
     async def list(
         self,

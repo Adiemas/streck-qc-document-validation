@@ -48,6 +48,17 @@ class Settings(BaseSettings):
     # See app/workers/CLAUDE.md and app/workers/queue.py::build_job_queue.
     worker_backend: str = "memory"
 
+    # ── Job retry cap (P2.D.3) ──────────────────────────────────────────
+    # Maximum number of transient-error retries before
+    # ``ExtractionService`` dead-letters a job (status
+    # ``FAILED_PERMANENTLY``). The orchestrator increments
+    # ``verification_jobs.retry_count`` on each transient Anthropic
+    # failure (5xx, rate limit, timeout, connection error); when it
+    # reaches this cap, the job is DLQ'd instead of being re-raised for
+    # another worker requeue. Default 3 matches the original "cap at 3,
+    # then DLQ" rule from CLAUDE.md §3.
+    max_job_retries: int = 3
+
     @field_validator("worker_backend")
     @classmethod
     def _check_worker_backend(cls, v: str) -> str:
