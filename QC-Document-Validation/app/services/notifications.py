@@ -314,4 +314,41 @@ class OutlookGraphNotificationService(INotificationService):
 from typing import TYPE_CHECKING  # noqa: E402
 
 if TYPE_CHECKING:
+    from app.config import Settings  # noqa: F401
     from app.integrations.graph_client import GraphMailClient  # noqa: F401
+
+
+# ============================================================
+# Factory — single seam for choosing the impl from config
+# ============================================================
+
+
+def build_notification_service(settings: "Settings") -> INotificationService:
+    """Return the V1 stub or V2 Graph impl based on ``settings``.
+
+    Wired from ``app/main.py`` lifespan. Defaults to the stub (V1) so the
+    app boots cleanly in dev / test / CI without any Azure AD plumbing or
+    ``msgraph-sdk`` runtime dependency. Flipping ``NOTIFICATIONS_ENABLED=true``
+    + setting ``AZURE_AD_*`` returns the live Graph service.
+
+    The ``GraphMailClient`` import is deferred so importing this module
+    is cheap and does not require ``msgraph-sdk`` to be installed.
+    """
+    if not settings.notifications_enabled:
+        return StubNotificationService()
+
+    # Lazy import: only paid when notifications are enabled, so unit tests
+    # and stub-mode deployments don't need msgraph-sdk on the wheel.
+    from app.integrations.graph_client import GraphMailClient
+
+    graph_client = GraphMailClient(
+        tenant_id=settings.azure_ad_tenant_id,
+        client_id=settings.azure_ad_client_id,
+        client_secret=settings.azure_ad_client_secret or None,
+        sender_address=settings.notifications_sender,
+    )
+    return OutlookGraphNotificationService(
+        graph_client=graph_client,
+        recipients=settings.notifications_recipients,
+        app_base_url=settings.app_base_url,
+    )

@@ -229,3 +229,124 @@ async def test_outlook_graph_propagates_send_failures():
             submitted_by=None,
             failed_fields=[FailedFieldInfo("f", "a", "b")],
         )
+
+
+# ============================================================
+# build_notification_service factory — wires impl based on config
+# ============================================================
+
+
+@dataclass
+class _SettingsStub:
+    """Tiny stand-in for ``Settings``: only the attributes the factory reads."""
+
+    notifications_enabled: bool = False
+    notifications_sender: str = ""
+    notifications_recipients: list[str] = field(default_factory=list)
+    azure_ad_tenant_id: str = ""
+    azure_ad_client_id: str = ""
+    azure_ad_client_secret: str = ""
+    app_base_url: str = "http://localhost:8000"
+
+
+def test_build_notification_service_returns_stub_when_disabled():
+    """V1 default: factory returns the stub. App boots without Azure AD."""
+    from app.services.notifications import (
+        StubNotificationService,
+        build_notification_service,
+    )
+
+    svc = build_notification_service(_SettingsStub(notifications_enabled=False))
+    assert isinstance(svc, StubNotificationService)
+
+
+def test_build_notification_service_returns_graph_when_enabled(monkeypatch):
+    """V2: flag flip + creds returns OutlookGraphNotificationService.
+
+    Substitute a fake GraphMailClient via monkeypatch so the test doesn't
+    require ``msgraph-sdk`` to be installed locally — same lazy-import
+    technique the factory itself uses to keep production stub-mode cheap.
+    """
+    from app.services import notifications as notifications_module
+    from app.services.notifications import (
+        OutlookGraphNotificationService,
+        build_notification_service,
+    )
+
+    captured: dict[str, Any] = {}
+
+    class _StubGraphClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+        async def send_mail(self, **kwargs: Any) -> None:  # pragma: no cover
+            raise AssertionError("factory test must not actually send")
+
+    # The factory imports GraphMailClient lazily from
+    # ``app.integrations.graph_client``. Patch *that* symbol's source so the
+    # lazy import inside the factory resolves to the stub.
+    import sys
+    import types
+
+    fake_module = types.ModuleType("app.integrations.graph_client")
+    fake_module.GraphMailClient = _StubGraphClient  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app.integrations.graph_client", fake_module)
+
+    settings_stub = _SettingsStub(
+        notifications_enabled=True,
+        notifications_sender="qc-notifications@streck.com",
+        notifications_recipients=["qc-team@streck.com"],
+        azure_ad_tenant_id="tid",
+        azure_ad_client_id="cid",
+        azure_ad_client_secret="secret",
+        app_base_url="https://streck-qc.example.com",
+    )
+    svc = build_notification_service(settings_stub)
+
+    assert isinstance(svc, OutlookGraphNotificationService)
+    assert captured == {
+        "tenant_id": "tid",
+        "client_id": "cid",
+        "client_secret": "secret",
+        "sender_address": "qc-notifications@streck.com",
+    }
+    # Verify the service also received the right recipients + base URL.
+    # Access via the private attribute is acceptable for a unit test on a
+    # value-object-shaped service.
+    assert svc._recipients == ["qc-team@streck.com"]
+    assert svc._app_url == "https://streck-qc.example.com"
+
+    # Re-assert that notifications_module is the same canonical module we
+    # imported from — guards against accidental shadowing in the future.
+    assert notifications_module.build_notification_service is build_notification_service
+
+
+def test_build_notification_service_treats_empty_secret_as_managed_identity(monkeypatch):
+    """Empty client_secret should be passed as None so the chokepoint falls
+    back to ManagedIdentityCredential (docs/08 §8.2)."""
+    from app.services.notifications import build_notification_service
+
+    captured: dict[str, Any] = {}
+
+    class _StubGraphClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+    import sys
+    import types
+
+    fake_module = types.ModuleType("app.integrations.graph_client")
+    fake_module.GraphMailClient = _StubGraphClient  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app.integrations.graph_client", fake_module)
+
+    settings_stub = _SettingsStub(
+        notifications_enabled=True,
+        notifications_sender="x@streck.com",
+        notifications_recipients=["qc@streck.com"],
+        azure_ad_tenant_id="tid",
+        azure_ad_client_id="cid",
+        azure_ad_client_secret="",  # empty → None → managed identity branch
+        app_base_url="http://localhost:8000",
+    )
+    build_notification_service(settings_stub)
+    assert captured["client_secret"] is None

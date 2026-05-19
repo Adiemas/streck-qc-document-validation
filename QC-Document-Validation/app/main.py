@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI):
     from app.db import create_engine_and_sessionmaker
     from app.integrations.anthropic_client import AnthropicClient
     from app.integrations.blob_storage import BlobStore
-    from app.services.notifications import StubNotificationService
+    from app.services.notifications import build_notification_service
     from app.services.rule_loader import RuleLoader
     from app.services.validation import ValidationEngine
     from app.workers.queue import build_job_queue
@@ -44,7 +44,9 @@ async def lifespan(app: FastAPI):
         )
         app.state.anthropic = AnthropicClient()
         app.state.blob = BlobStore.from_connection_string(settings.azure_storage_conn)
-        app.state.notifications = StubNotificationService()
+        # V1 → StubNotificationService; V2 → OutlookGraphNotificationService.
+        # The factory inspects settings.notifications_enabled (docs/08 §9).
+        app.state.notifications = build_notification_service(settings)
         # Queue backend is selected by WORKER_BACKEND (P2.B.4):
         #   "memory" (default) → InMemoryJobQueue, single-process dev/test
         #   "redis"            → RedisJobQueue, multi-worker scaling
