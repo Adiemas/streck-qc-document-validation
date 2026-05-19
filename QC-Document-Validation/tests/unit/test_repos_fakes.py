@@ -16,6 +16,7 @@ from app.models.extraction import FieldResult
 from tests.fakes.repos import (
     FakeAuditRepo,
     FakeDiscrepancyRepo,
+    FakeExtractionRunRepo,
     FakeFieldResultRepo,
 )
 
@@ -174,6 +175,52 @@ class TestFakeAuditRepoList:
     async def test_list_empty_for_unknown_job(self) -> None:
         repo = FakeAuditRepo()
         assert await repo.list(uuid4()) == []
+
+
+def _run_kwargs(job_id, **overrides):
+    base = dict(
+        job_id=job_id,
+        model="claude-sonnet-4-5",
+        input_tokens=100,
+        output_tokens=200,
+        cache_read_tokens=0,
+        cache_write_tokens=0,
+        latency_ms=1500,
+        raw_response={"content": []},
+        parsed_response={"po": {}, "coc": {}},
+    )
+    base.update(overrides)
+    return base
+
+
+class TestFakeExtractionRunRepoGetForJob:
+    async def test_get_for_job_returns_latest_run(self) -> None:
+        repo = FakeExtractionRunRepo()
+        job = uuid4()
+        await repo.insert(**_run_kwargs(job, latency_ms=1000))
+        await repo.insert(**_run_kwargs(job, latency_ms=2000))
+
+        latest = await repo.get_for_job(job)
+
+        assert latest is not None
+        # Last-inserted run wins (newest by insertion order ≈ created_at).
+        assert latest.latency_ms == 2000
+
+    async def test_get_for_job_scopes_to_requested_job(self) -> None:
+        repo = FakeExtractionRunRepo()
+        job_a, job_b = uuid4(), uuid4()
+        await repo.insert(**_run_kwargs(job_a, latency_ms=1000))
+        await repo.insert(**_run_kwargs(job_b, latency_ms=9999))
+
+        run_a = await repo.get_for_job(job_a)
+
+        assert run_a is not None
+        assert run_a.job_id == job_a
+        assert run_a.latency_ms == 1000
+
+    async def test_get_for_job_returns_none_for_unknown_job(self) -> None:
+        repo = FakeExtractionRunRepo()
+        assert await repo.get_for_job(uuid4()) is None
 
 
 # Touch FieldStatus to ensure import isn't dead — used by the helper.

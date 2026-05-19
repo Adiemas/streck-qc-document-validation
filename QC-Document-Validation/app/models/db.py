@@ -318,6 +318,24 @@ class ExtractionRunRepo:
         await self._s.flush()
         return row.run_id
 
+    async def get_for_job(self, job_id: UUID) -> Optional[ExtractionRunRow]:
+        """The latest extraction run for ``job_id`` (newest first), or None.
+
+        Used by the debug-trace and replay endpoints (P2.E.5 / P2.E.6) +
+        the CLI ``replay`` and ``highlight`` commands (P2.F.3 / P2.F.4).
+        A job may have multiple runs from manual retries; the most recent
+        is the canonical answer. ``run_id`` is the deterministic tiebreak
+        when two rows share a creation timestamp.
+        """
+        stmt = (
+            select(ExtractionRunRow)
+            .where(ExtractionRunRow.job_id == job_id)
+            .order_by(ExtractionRunRow.created_at.desc(), ExtractionRunRow.run_id.desc())
+            .limit(1)
+        )
+        result = await self._s.execute(stmt)
+        return result.scalar_one_or_none()
+
 
 class FieldResultRepo:
     def __init__(self, session: AsyncSession) -> None:

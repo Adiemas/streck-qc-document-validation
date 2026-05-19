@@ -117,6 +117,17 @@ class FakeExtractionRunRepo:
         )
         return run_id
 
+    async def get_for_job(self, job_id: UUID) -> Optional[_RunRecord]:
+        """Latest run for ``job_id`` (last-inserted wins) or None.
+
+        Insertion order in the fake's list ≈ ``created_at`` order in the
+        real repo, so iterating in reverse gives the newest match.
+        """
+        for record in reversed(self.runs):
+            if record.job_id == job_id:
+                return record
+        return None
+
 
 class FakeFieldResultRepo:
     def __init__(self) -> None:
