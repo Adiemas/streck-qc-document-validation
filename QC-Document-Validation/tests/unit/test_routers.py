@@ -415,6 +415,125 @@ def test_debug_trace_returns_state_when_job_exists(client: TestClient):
     assert body["job"]["status"] == "PENDING"
 
 
+def test_debug_trace_returns_empty_arrays_for_fresh_job(client: TestClient):
+    """Job exists, no run/results/audit yet — 200 with empty diagnostics.
+
+    Trace is a debugging dump, not a "ready or not" check; missing
+    children are diagnostic signal, not 404 conditions.
+    """
+    upload = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4", "application/pdf"),
+        },
+    )
+    job_id = upload.json()["job_id"]
+    r = client.get(f"/debug/jobs/{job_id}/trace")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["raw_response"] is None
+    assert body["parsed_response"] is None
+    assert body["field_results"] == []
+    assert body["audit_log"] == []
+
+
+def test_debug_trace_returns_full_shape_when_populated(client: TestClient):
+    """Trace returns run + 2 field_results + 3 audit events in their entirety.
+
+    Exercises the defensive _row_attr/_field_result_to_dict shaping —
+    audit events come back from the fake as dicts (not ORM rows), and
+    field results come back as Pydantic objects (not ORM rows).
+    """
+    import asyncio
+
+    from app.models.enums import ComparisonType, FieldStatus
+    from app.models.extraction import FieldResult
+
+    upload = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4 PO", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4 COC", "application/pdf"),
+        },
+    )
+    job_id_str = upload.json()["job_id"]
+    job_id = UUID(job_id_str)
+
+    # Seed one extraction run with a distinguishable parsed_response.
+    raw_resp = {"raw": "verbatim Claude JSON"}
+    parsed_resp = {"parsed": "post-model_validate dict"}
+    asyncio.run(
+        client.fakes["run_repo"].insert(
+            job_id=job_id,
+            model="claude-opus-4-5",
+            input_tokens=10_000,
+            output_tokens=2_500,
+            cache_read_tokens=8_000,
+            cache_write_tokens=2_000,
+            latency_ms=5_400,
+            raw_response=raw_resp,
+            parsed_response=parsed_resp,
+        )
+    )
+
+    # Seed two field results.
+    seeded = [
+        FieldResult(
+            field_name="lot_number",
+            status=FieldStatus.PASS,
+            comparison_type=ComparisonType.EXACT,
+            explanation="match",
+        ),
+        FieldResult(
+            field_name="expiration_date",
+            status=FieldStatus.FAIL,
+            comparison_type=ComparisonType.DATE,
+            explanation="dates differ",
+            low_confidence_flag=True,
+        ),
+    ]
+    asyncio.run(client.fakes["field_result_repo"].insert_many(job_id, seeded))
+
+    # Seed three audit events.
+    audit_repo = client.fakes["audit_repo"]
+    for action in ("JOB_CREATED", "EXTRACTION_STARTED", "EXTRACTION_COMPLETED"):
+        asyncio.run(
+            audit_repo.insert(
+                job_id=job_id,
+                actor="system",
+                action=action,
+                payload={"detail": action.lower()},
+            )
+        )
+
+    r = client.get(f"/debug/jobs/{job_id_str}/trace")
+    assert r.status_code == 200
+    body = r.json()
+
+    assert body["raw_response"] == raw_resp
+    assert body["parsed_response"] == parsed_resp
+
+    # Field results — ordered by field_name (alphabetical).
+    assert [f["field_name"] for f in body["field_results"]] == [
+        "expiration_date",
+        "lot_number",
+    ]
+    fail = body["field_results"][0]
+    assert fail["status"] == "FAIL"
+    assert fail["comparison_type"] == "date"
+    assert fail["low_confidence_flag"] is True
+
+    # Audit log — three events in insertion order.
+    assert [e["action"] for e in body["audit_log"]] == [
+        "JOB_CREATED",
+        "EXTRACTION_STARTED",
+        "EXTRACTION_COMPLETED",
+    ]
+    assert all(e["actor"] == "system" for e in body["audit_log"])
+    assert body["audit_log"][0]["payload"] == {"detail": "job_created"}
+
+
 # ============================================================
 # GET /api/verifications/{id}/report.pdf  (P3.C.3)
 # ============================================================
