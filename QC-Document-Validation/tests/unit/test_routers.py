@@ -26,6 +26,7 @@ def client():
         get_blob_store,
         get_discrepancy_repo,
         get_field_result_repo,
+        get_idempotency_store,
         get_job_queue,
         get_job_repo,
         get_notification_service,
@@ -75,6 +76,9 @@ def client():
 
     report_writer = _FakeReportWriter()
 
+    from app.services.idempotency import InMemoryIdempotencyStore
+    idempotency_store = InMemoryIdempotencyStore()
+
     app.dependency_overrides[get_job_repo] = lambda: job_repo
     app.dependency_overrides[get_run_repo] = lambda: run_repo
     app.dependency_overrides[get_field_result_repo] = lambda: fr_repo
@@ -86,6 +90,7 @@ def client():
     app.dependency_overrides[get_notification_service] = lambda: notifications
     app.dependency_overrides[get_job_queue] = lambda: queue
     app.dependency_overrides[get_report_writer] = lambda: report_writer
+    app.dependency_overrides[get_idempotency_store] = lambda: idempotency_store
 
     c = TestClient(app)
     # Stash the fakes so tests can introspect them
@@ -99,6 +104,7 @@ def client():
         "notifications": notifications,
         "queue": queue,
         "report_writer": report_writer,
+        "idempotency_store": idempotency_store,
     }
     yield c
     app.dependency_overrides.clear()
@@ -494,3 +500,106 @@ def test_get_verification_report_404_when_no_extraction_run(client: TestClient):
     r2 = client.get(f"/api/verifications/{job_id}/report.pdf")
     assert r2.status_code == 404
     assert "extraction" in r2.json()["detail"].lower()
+
+
+# ============================================================
+# POST /api/verifications — Idempotency-Key (P3.D.2)
+# ============================================================
+
+
+def test_upload_without_idempotency_key_behaves_as_before(client: TestClient):
+    """Absent header → unchanged behavior: 202 + new job_id every time."""
+    files = {
+        "po_file": ("po.pdf", b"%PDF-1.4 PO", "application/pdf"),
+        "coc_file": ("coc.pdf", b"%PDF-1.4 COC", "application/pdf"),
+    }
+
+    r1 = client.post("/api/verifications", files=files)
+    r2 = client.post("/api/verifications", files=files)
+
+    assert r1.status_code == 202
+    assert r2.status_code == 202
+    # Two distinct jobs created — no de-duping without a key.
+    assert r1.json()["job_id"] != r2.json()["job_id"]
+    assert len(client.fakes["job_repo"].jobs) == 2
+    assert len(client.fakes["queue"].enqueued) == 2
+
+
+def test_upload_with_idempotency_key_first_call_creates_job(client: TestClient):
+    """First call with a key behaves like a normal upload (202) and
+    records the (key, fingerprint, job_id) tuple in the store.
+    """
+    r = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4 PO", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4 COC", "application/pdf"),
+        },
+        headers={"Idempotency-Key": "client-key-abc"},
+    )
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    assert len(client.fakes["job_repo"].jobs) == 1
+    assert len(client.fakes["queue"].enqueued) == 1
+
+    import asyncio
+    entry = asyncio.run(
+        client.fakes["idempotency_store"].get("client-key-abc")
+    )
+    assert entry is not None
+    assert str(entry.job_id) == job_id
+
+
+def test_upload_with_idempotency_key_duplicate_returns_prior_job_id(
+    client: TestClient,
+):
+    """Same key + same content → 200 with the prior job_id; no new job
+    created and no second enqueue.
+    """
+    files = {
+        "po_file": ("po.pdf", b"%PDF-1.4 PO body", "application/pdf"),
+        "coc_file": ("coc.pdf", b"%PDF-1.4 COC body", "application/pdf"),
+    }
+    headers = {"Idempotency-Key": "double-click-1"}
+
+    r1 = client.post("/api/verifications", files=files, headers=headers)
+    assert r1.status_code == 202
+    first_job_id = r1.json()["job_id"]
+
+    r2 = client.post("/api/verifications", files=files, headers=headers)
+    assert r2.status_code == 200
+    assert r2.json()["job_id"] == first_job_id
+    assert r2.json()["status"] == "PENDING"
+    assert r2.json()["status_url"] == f"/api/verifications/{first_job_id}"
+
+    # Side effects fired exactly once.
+    assert len(client.fakes["job_repo"].jobs) == 1
+    assert len(client.fakes["queue"].enqueued) == 1
+
+
+def test_upload_with_idempotency_key_mismatch_returns_409(client: TestClient):
+    """Same key + DIFFERENT content → 409, no new job."""
+    headers = {"Idempotency-Key": "same-key-different-body"}
+
+    r1 = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4 original PO", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4 original COC", "application/pdf"),
+        },
+        headers=headers,
+    )
+    assert r1.status_code == 202
+
+    r2 = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4 DIFFERENT PO", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4 original COC", "application/pdf"),
+        },
+        headers=headers,
+    )
+    assert r2.status_code == 409
+    # No second job created or enqueued.
+    assert len(client.fakes["job_repo"].jobs) == 1
+    assert len(client.fakes["queue"].enqueued) == 1

@@ -123,3 +123,21 @@ def get_job_queue(request: Request):
     if queue is None:
         raise RuntimeError("job queue not configured on app.state")
     return queue
+
+
+def get_idempotency_store(request: Request):
+    """Provider for the upload idempotency store (P3.D.2).
+
+    Lazy-init on ``request.app.state`` so we don't have to edit
+    ``app/main.py`` (which is being concurrently modified). The first
+    request on a fresh process constructs the in-memory store; every
+    subsequent request reuses it.
+
+    Tests override this via ``app.dependency_overrides[get_idempotency_store]``.
+    """
+    store = getattr(request.app.state, "idempotency_store", None)
+    if store is None:
+        from app.services.idempotency import InMemoryIdempotencyStore
+        store = InMemoryIdempotencyStore()
+        request.app.state.idempotency_store = store
+    return store
