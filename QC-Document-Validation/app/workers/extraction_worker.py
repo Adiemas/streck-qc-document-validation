@@ -61,6 +61,7 @@ async def _main() -> None:
     from app.models.db import (
         AuditRepo,
         DiscrepancyRepo,
+        ExtractionFailureRepo,
         ExtractionRunRepo,
         FieldResultRepo,
         JobRepo,
@@ -96,6 +97,7 @@ async def _main() -> None:
                 field_result_repo = FieldResultRepo(session)
                 audit_repo = AuditRepo(session)
                 discrepancy_repo = DiscrepancyRepo(session)
+                extraction_failure_repo = ExtractionFailureRepo(session)
                 audit = AuditService(audit_repo)
                 service = ExtractionService(
                     anthropic=anthropic,
@@ -107,6 +109,7 @@ async def _main() -> None:
                     discrepancy_repo=discrepancy_repo,
                     audit=audit,
                     notifications=notifications,
+                    extraction_failure_repo=extraction_failure_repo,
                 )
                 await service.process_job(job_id)
                 await session.commit()

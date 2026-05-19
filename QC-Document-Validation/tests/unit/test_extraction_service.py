@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.integrations.anthropic_client import SchemaViolationError
 from app.models.enums import FieldStatus
 from app.services.audit import AuditService
 from app.services.extraction import ExtractionService
@@ -28,6 +29,7 @@ from tests.fakes.notification_service import FakeNotificationService
 from tests.fakes.repos import (
     FakeAuditRepo,
     FakeDiscrepancyRepo,
+    FakeExtractionFailureRepo,
     FakeExtractionRunRepo,
     FakeFieldResultRepo,
     FakeJobRepo,
@@ -410,3 +412,136 @@ async def test_notification_failure_does_not_crash_the_job(validator):
     assert report.overall_status == FieldStatus.FAIL
     assert job_repo.jobs[job_id].status == "FAILED"
     assert job_repo.jobs[job_id].completed_at is not None
+
+
+# ============================================================
+# P3.B.1 — Schema-violation quarantine
+# ============================================================
+
+
+class _SchemaViolatingAnthropicClient:
+    """Stand-in for AnthropicClient that raises SchemaViolationError
+    inside ``extract_cross_document`` — simulating Claude returning JSON
+    that fails the Pydantic schema validator under the hood.
+    """
+
+    def __init__(self, exc: SchemaViolationError) -> None:
+        self._exc = exc
+        self.uploaded: list[tuple[str, int]] = []
+        self.deleted: list[str] = []
+
+    async def upload_pdf(self, pdf_bytes: bytes, filename: str) -> str:
+        self.uploaded.append((filename, len(pdf_bytes)))
+        return f"file_{filename}_id"
+
+    async def delete_file(self, file_id: str) -> None:
+        self.deleted.append(file_id)
+
+    async def extract_cross_document(self, **_kwargs):  # type: ignore[no-untyped-def]
+        raise self._exc
+
+
+@pytest.mark.asyncio
+async def test_schema_violation_quarantines_response_and_does_not_raise(validator):
+    """P3.B.1: malformed Claude response lands in the failure table with
+    full context. The orchestrator must NOT raise — the worker would
+    DLQ a job that just needs a reprompt.
+    """
+    job_id = uuid4()
+    po_url = f"fake://sources/jobs/{job_id}/po.pdf"
+    coc_url = f"fake://sources/jobs/{job_id}/coc.pdf"
+    job_repo = FakeJobRepo()
+    await job_repo.create(
+        job_id=job_id,
+        submitted_by="qc@streck.local",
+        po_blob_url=po_url,
+        coc_blob_url=coc_url,
+    )
+    blob = FakeBlobStore({po_url: b"%PDF-fake", coc_url: b"%PDF-fake"})
+    exc = SchemaViolationError(
+        raw_response={"errors": [{"type": "missing", "loc": ["production_order"]}]},
+        validator_message="1 validation error for CrossDocumentExtraction",
+        schema_version="CrossDocumentExtraction",
+    )
+    anthropic = _SchemaViolatingAnthropicClient(exc)
+    failure_repo = FakeExtractionFailureRepo()
+    audit_repo = FakeAuditRepo()
+
+    svc = ExtractionService(
+        anthropic=anthropic,
+        blob=blob,
+        validator=validator,
+        job_repo=job_repo,
+        run_repo=FakeExtractionRunRepo(),
+        field_result_repo=FakeFieldResultRepo(),
+        discrepancy_repo=FakeDiscrepancyRepo(),
+        audit=AuditService(audit_repo),
+        notifications=FakeNotificationService(),
+        extraction_failure_repo=failure_repo,
+    )
+
+    report = await svc.process_job(job_id)
+
+    # The orchestrator returns a synthetic empty report — does not raise.
+    assert report.overall_status == FieldStatus.FAIL
+    assert report.fields_checked == 0
+    # The failure row is captured.
+    assert len(failure_repo.failures) == 1
+    failure = next(iter(failure_repo.failures.values()))
+    assert failure.job_id == job_id
+    assert failure.schema_version == "CrossDocumentExtraction"
+    assert "1 validation error" in failure.error_message
+    assert failure.raw_response == exc.raw_response
+    # Job transitioned to the new QUARANTINED status, not FAILED or PASSED.
+    assert job_repo.jobs[job_id].status == "QUARANTINED"
+    assert job_repo.jobs[job_id].completed_at is not None
+    # Audit captures the event.
+    actions = [e["action"] for e in audit_repo.events if e["job_id"] == job_id]
+    assert "EXTRACTION_QUARANTINED" in actions
+    # Files API uploads cleaned up best-effort.
+    assert sorted(anthropic.deleted) == sorted(
+        ["file_production_order.pdf_id", "file_coc.pdf_id"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_schema_violation_without_failure_repo_still_quarantines_status(validator):
+    """The repo is optional on the service. When absent, the row isn't
+    written, but the job still transitions to QUARANTINED and the
+    pipeline doesn't crash. This is the safety net for older callers
+    that haven't been migrated to pass the new kwarg.
+    """
+    job_id = uuid4()
+    po_url = f"fake://sources/jobs/{job_id}/po.pdf"
+    coc_url = f"fake://sources/jobs/{job_id}/coc.pdf"
+    job_repo = FakeJobRepo()
+    await job_repo.create(
+        job_id=job_id,
+        submitted_by="qc@streck.local",
+        po_blob_url=po_url,
+        coc_blob_url=coc_url,
+    )
+    blob = FakeBlobStore({po_url: b"%PDF-fake", coc_url: b"%PDF-fake"})
+    exc = SchemaViolationError(
+        raw_response={"errors": []},
+        validator_message="boom",
+        schema_version="CrossDocumentExtraction",
+    )
+    anthropic = _SchemaViolatingAnthropicClient(exc)
+
+    svc = ExtractionService(
+        anthropic=anthropic,
+        blob=blob,
+        validator=validator,
+        job_repo=job_repo,
+        run_repo=FakeExtractionRunRepo(),
+        field_result_repo=FakeFieldResultRepo(),
+        discrepancy_repo=FakeDiscrepancyRepo(),
+        audit=AuditService(FakeAuditRepo()),
+        notifications=FakeNotificationService(),
+        # extraction_failure_repo deliberately omitted
+    )
+
+    await svc.process_job(job_id)
+
+    assert job_repo.jobs[job_id].status == "QUARANTINED"

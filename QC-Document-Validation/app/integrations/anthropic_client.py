@@ -22,6 +22,7 @@ from typing import Any
 import anthropic
 import structlog
 from anthropic import Anthropic
+from pydantic import ValidationError
 from tenacity import (
     before_sleep_log,
     retry,
@@ -35,6 +36,33 @@ from app.models.extraction import CrossDocumentExtraction
 
 log = structlog.get_logger()
 _stdlib_log = logging.getLogger(__name__)
+
+
+class SchemaViolationError(Exception):
+    """Raised when Claude returns JSON that fails Pydantic schema validation.
+
+    The Anthropic SDK's ``beta.messages.parse`` validates the model's text
+    response against the supplied ``output_format`` Pydantic model and
+    raises ``pydantic.ValidationError`` on mismatch. We surface that as a
+    domain exception so the orchestrator can quarantine the response in
+    the ``extraction_failures`` table (P3.B.1) instead of crashing the
+    worker — and so the self-heal worker (P3.B.2) can reprompt with the
+    validator's error message attached.
+
+    Carries the raw text Claude actually returned and the underlying
+    validator message verbatim. The orchestrator persists both.
+    """
+
+    def __init__(
+        self,
+        raw_response: dict[str, Any],
+        validator_message: str,
+        schema_version: str | None = None,
+    ) -> None:
+        super().__init__(validator_message)
+        self.raw_response = raw_response
+        self.validator_message = validator_message
+        self.schema_version = schema_version
 
 
 class AnthropicClient:
@@ -153,7 +181,22 @@ class AnthropicClient:
                 output_format=CrossDocumentExtraction,
             )
 
-        response = await asyncio.to_thread(_create)
+        # Schema-violation translation (P3.B.1): the SDK's ``parse_text``
+        # helper calls ``TypeAdapter(CrossDocumentExtraction).validate_json``
+        # under the hood, which raises ``pydantic.ValidationError`` when
+        # Claude's JSON doesn't match the schema. Translate to a domain
+        # exception so the orchestrator can quarantine the response
+        # without crashing the worker. Not retried by tenacity — a bad
+        # response won't fix itself on backoff.
+        try:
+            response = await asyncio.to_thread(_create)
+        except ValidationError as exc:
+            raw = self._extract_raw_text(exc)
+            raise SchemaViolationError(
+                raw_response=raw,
+                validator_message=str(exc),
+                schema_version=CrossDocumentExtraction.__name__,
+            ) from exc
 
         usage = {
             "input_tokens": response.usage.input_tokens,
@@ -163,6 +206,8 @@ class AnthropicClient:
             "model": self.model,
         }
 
+        # Defensive: ValidationError translation above swallows it if it
+        # bubbles up; usage logging only runs on a happy path.
         log.info("extraction_complete", **usage)
         # Newer SDK returns the parsed object on `.parsed`; older field is `.parsed_output`.
         extraction = getattr(response, "parsed_output", None) or getattr(response, "parsed", None)
@@ -172,3 +217,31 @@ class AnthropicClient:
                 "check SDK version compatibility."
             )
         return extraction, usage
+
+    # ------------------------------------------------------------------ #
+    # Helpers
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _extract_raw_text(exc: ValidationError) -> dict[str, Any]:
+        """Best-effort: pull the offending Claude JSON out of a Pydantic
+        ``ValidationError`` for the quarantine row.
+
+        Pydantic's per-error dicts carry the ``input`` value that was
+        being validated when the error fired. For top-level type
+        mismatches, that's the whole document; for nested ones, it's a
+        sub-tree. We persist all errors verbatim so the self-heal worker
+        and the future triage UI can reconstruct what Claude actually
+        said.
+        """
+        try:
+            errors = exc.errors(include_url=False)
+        except TypeError:
+            # Older Pydantic 2.x: include_url not a kwarg
+            errors = exc.errors()
+        return {
+            "errors": errors,
+            "error_count": len(errors),
+            # The full validator string (multi-line) lives on the exception.
+            "validator_repr": str(exc),
+        }

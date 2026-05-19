@@ -17,15 +17,22 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import structlog
 
-from app.integrations.anthropic_client import AnthropicClient
+from app.integrations.anthropic_client import AnthropicClient, SchemaViolationError
 from app.integrations.blob_storage import BlobStore
-from app.models.db import DiscrepancyRepo, ExtractionRunRepo, FieldResultRepo, JobRepo
+from app.models.db import (
+    DiscrepancyRepo,
+    ExtractionFailureRepo,
+    ExtractionRunRepo,
+    FieldResultRepo,
+    JobRepo,
+)
 from app.models.enums import FieldStatus
 from app.models.extraction import CrossDocumentExtraction, ValidationReport
 from app.services.audit import AuditService
@@ -54,6 +61,7 @@ class ExtractionService:
         discrepancy_repo: DiscrepancyRepo,
         audit: AuditService,
         notifications: INotificationService,
+        extraction_failure_repo: ExtractionFailureRepo | None = None,
         extraction_prompt_path: str = "config/prompts/extraction.md",
     ) -> None:
         self.anthropic = anthropic
@@ -65,6 +73,12 @@ class ExtractionService:
         self.discrepancy_repo = discrepancy_repo
         self.audit = audit
         self.notifications = notifications
+        # ``extraction_failure_repo`` is Optional to keep older test-site
+        # constructors working without modification (P3.B.1). When None,
+        # a schema-violation will still be logged + the job marked
+        # QUARANTINED, but no row is written. Production wiring (the
+        # extraction worker) always passes a real repo.
+        self.extraction_failure_repo = extraction_failure_repo
         self._extraction_prompt_path = extraction_prompt_path
 
     # ------------------------------------------------------------------ #
@@ -94,13 +108,45 @@ class ExtractionService:
             self.anthropic.upload_pdf(coc_bytes, "coc.pdf"),
         )
 
-        # 3. Run extraction with structured output
+        # 3. Run extraction with structured output. A schema-violation
+        # here (P3.B.1) means Claude returned JSON that didn't match the
+        # CrossDocumentExtraction Pydantic schema — quarantine it
+        # instead of crashing the worker (and DLQ'ing a job that just
+        # needs a reprompt). The self-heal worker (P3.B.2) retries
+        # quarantined failures with the validator's error message in
+        # the prompt.
         t0 = time.monotonic()
-        extraction, usage = await self.anthropic.extract_cross_document(
-            po_file_id=po_file_id,
-            coc_file_id=coc_file_id,
-            extraction_prompt=self._extraction_prompt(),
-        )
+        try:
+            extraction, usage = await self.anthropic.extract_cross_document(
+                po_file_id=po_file_id,
+                coc_file_id=coc_file_id,
+                extraction_prompt=self._extraction_prompt(),
+            )
+        except SchemaViolationError as exc:
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            await self._quarantine_schema_violation(
+                job_id=job_id,
+                exc=exc,
+                latency_ms=latency_ms,
+            )
+            # Cleanup uploaded files best-effort. The job has no
+            # ValidationReport — return a synthetic empty one so callers
+            # (CLI, integration tests) have a stable return shape.
+            await asyncio.gather(
+                self.anthropic.delete_file(po_file_id),
+                self.anthropic.delete_file(coc_file_id),
+                return_exceptions=True,
+            )
+            return ValidationReport(
+                job_id=str(job_id),
+                overall_status=FieldStatus.FAIL,
+                field_results=[],
+                fields_checked=0,
+                fields_passed=0,
+                fields_failed=0,
+                fields_with_low_confidence=0,
+                validated_at=datetime.now(timezone.utc),
+            )
         latency_ms = int((time.monotonic() - t0) * 1000)
 
         # 4. Persist the raw run
@@ -239,3 +285,49 @@ class ExtractionService:
         except Exception as exc:
             # Per docs/08 §12.1: notification failures must NOT roll back the job.
             log.error("notification_send_failed", job_id=str(job_id), error=str(exc))
+
+    async def _quarantine_schema_violation(
+        self,
+        *,
+        job_id: UUID,
+        exc: SchemaViolationError,
+        latency_ms: int,
+    ) -> None:
+        """Persist a quarantine row + transition the job to QUARANTINED.
+
+        Called from ``process_job`` when Claude's response fails Pydantic
+        schema validation. The orchestrator returns normally after this
+        (does not raise) so the worker doesn't DLQ a job that just needs
+        a reprompt — the self-heal worker will pick it up from the
+        ``extraction_failures`` table.
+
+        ``QUARANTINED`` is a NEW terminal-ish job status string outside
+        the original PENDING/EXTRACTING/VALIDATING/PASSED/FAILED set.
+        Status enum is implicit (bare strings); consumer code that
+        switches on status needs to handle this case.
+        """
+        if self.extraction_failure_repo is not None:
+            await self.extraction_failure_repo.create(
+                job_id=job_id,
+                raw_response=exc.raw_response,
+                schema_version=exc.schema_version,
+                error_message=exc.validator_message,
+            )
+        await self.job_repo.update_status(job_id, "QUARANTINED")
+        await self.job_repo.set_completed(job_id)
+        await self.audit.record(
+            job_id,
+            "system",
+            "EXTRACTION_QUARANTINED",
+            payload={
+                "schema_version": exc.schema_version,
+                "error_message": exc.validator_message,
+                "latency_ms": latency_ms,
+            },
+        )
+        log.warning(
+            "extraction_quarantined",
+            job_id=str(job_id),
+            schema_version=exc.schema_version,
+            error_message=exc.validator_message,
+        )
