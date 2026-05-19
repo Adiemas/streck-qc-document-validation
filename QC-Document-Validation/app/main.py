@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
     from app.services.notifications import StubNotificationService
     from app.services.rule_loader import RuleLoader
     from app.services.validation import ValidationEngine
+    from app.workers.queue import InMemoryJobQueue
 
     try:
         app.state.rule_loader = RuleLoader("config/validation_rules.yaml", watch=True)
@@ -44,10 +45,11 @@ async def lifespan(app: FastAPI):
         app.state.anthropic = AnthropicClient()
         app.state.blob = BlobStore.from_connection_string(settings.azure_storage_conn)
         app.state.notifications = StubNotificationService()
-        # Queue is wired in P6 (RedisJobQueue); placeholder here so routes
-        # that depend on `get_job_queue` get a clear error rather than
-        # AttributeError.
-        app.state.queue = None
+        # In-memory queue is the dev/test default. P2.B.4 adds a
+        # WORKER_BACKEND setting to swap in RedisJobQueue for multi-worker
+        # deployments; production target on Azure is Service Bus (ADR-018,
+        # P5.D.6) — wired through the same JobQueue interface.
+        app.state.queue = InMemoryJobQueue()
         log.info("app_ready")
     except Exception as exc:
         log.error("app_startup_failed", error=str(exc))
@@ -65,6 +67,9 @@ async def lifespan(app: FastAPI):
     engine = getattr(app.state, "engine", None)
     if engine is not None:
         await engine.dispose()
+    queue = getattr(app.state, "queue", None)
+    if queue is not None:
+        await queue.close()
 
 
 app = FastAPI(

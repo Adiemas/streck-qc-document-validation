@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.main import app
+from app.workers.queue import InMemoryJobQueue, JobQueue
 
 
 @pytest.fixture
@@ -47,3 +48,19 @@ def test_session_maker_is_bound_to_engine(started_app: TestClient):
     sm = started_app.app.state.session_maker
     engine = started_app.app.state.engine
     assert sm.kw["bind"] is engine
+
+
+# ============================================================
+# P2.B.1 — Job queue (in-memory default for dev)
+# ============================================================
+
+
+def test_lifespan_attaches_job_queue(started_app: TestClient):
+    queue = getattr(started_app.app.state, "queue", None)
+    assert queue is not None, "lifespan did not attach app.state.queue"
+    assert isinstance(queue, JobQueue)
+
+
+def test_default_queue_backend_is_in_memory(started_app: TestClient):
+    """Single-process dev default. Production swaps to RedisJobQueue via config."""
+    assert isinstance(started_app.app.state.queue, InMemoryJobQueue)
