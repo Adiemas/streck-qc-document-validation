@@ -46,7 +46,7 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P2.A.1 | Add async SQLAlchemy engine + sessionmaker in lifespan | `app/main.py`, `app/dependencies.py` | — | S | `app.state.session_maker` exists; `get_session` yields a real session |
+| P2.A.1 ✅ | Add async SQLAlchemy engine + sessionmaker in lifespan | `app/main.py`, `app/dependencies.py`, `app/db.py` | — | S | `app.state.session_maker` exists; `get_session` yields a real session |
 | P2.A.2 | Set up Alembic with `0001_initial` as the first migration | `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial.py`, `Makefile` | — | M | `alembic upgrade head` applies cleanly; `make migrate` target works |
 | P2.A.3 | Implement `FieldResultRepo.list(job_id)` | `app/models/db.py` | P2.A.1 | S | Returns ordered list; unit test added |
 | P2.A.4 | Implement `DiscrepancyRepo` full surface (create, get, set_resolution, list_open) | `app/models/db.py` | P2.A.1 | M | All four methods unit-tested with a real session against test Postgres |
@@ -59,7 +59,7 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P2.B.1 | Wire `InMemoryJobQueue` into lifespan as default (override to `RedisJobQueue` via config flag) | `app/main.py`, `app/config.py` | — | S | POST /api/verifications no longer 500s |
+| P2.B.1 ✅ | Wire `InMemoryJobQueue` into lifespan as default (override to `RedisJobQueue` via config flag) | `app/main.py`, `app/config.py` | — | S | POST /api/verifications no longer 500s |
 | P2.B.2 | Per-job AsyncSession lifecycle in worker `_main()` (replaces the RuntimeError stub) | `app/workers/extraction_worker.py` | P2.A.1 | M | `python -m app.workers.extraction_worker` processes a real dequeued job end-to-end |
 | P2.B.3 | Worker integration test using docker-compose Redis + Postgres | `tests/integration/test_worker.py` | P2.B.2 | M | Enqueue a job ID, worker dequeues, processes via a mocked Anthropic call, FieldResultRow rows appear |
 | P2.B.4 | Add `WORKER_BACKEND={memory,redis}` to settings; document the trade-off | `app/config.py`, `README.md` | P2.B.1 | S | Both backends instantiable from settings |
@@ -68,8 +68,8 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P2.C.1 | First live Anthropic API call with a real PDF pair | `tests/integration/test_live_extraction.py` | — | M | Returns `CrossDocumentExtraction` without AttributeError; confirms `.parsed` vs `.parsed_output` |
-| P2.C.2 | First live Azurite upload/download cycle | `tests/integration/test_blob.py` | — | S | Round-trip a PDF; assert content equality |
+| P2.C.1 ⚠️ | First live Anthropic API call with a real PDF pair | `tests/integration/test_live_extraction.py` | — | M | Returns `CrossDocumentExtraction` without AttributeError; confirms `.parsed` vs `.parsed_output` |
+| P2.C.2 ⚠️ | First live Azurite upload/download cycle | `tests/integration/test_blob.py` | — | S | Round-trip a PDF; assert content equality |
 | P2.C.3 | Capture vcrpy cassette from P2.C.1 to unlock CI contract tests | `tests/contract/cassettes/clean_match.yaml`, `tests/contract/test_extraction_contract.py` | P2.C.1 | S | `pytest tests/contract` passes in CI without API key |
 | P2.C.4 | First live Redis (or fakeredis-in-CI) round-trip | `tests/integration/test_redis_queue.py` | — | S | enqueue → dequeue → assert UUID equality |
 
@@ -331,6 +331,13 @@ P5.D.1 (infra-as-code)
 **Highest urgency:** P2.A.1 + P2.B.1 + P2.C.1 + P2.C.2 (1 day). This single sprint
 moves the app from "tests pass" to "uvicorn serves real traffic against
 real backends." Everything else builds on it.
+
+> **Sprint 1 status (2026-05-19):** P2.A.1 ✅ + P2.B.1 ✅ landed
+> (`bb2e39a`, `2b94c70`). P2.C.1 and P2.C.2 scaffolding committed
+> (`cedeab3`, `25a3617`) but ⚠️ not yet executed — opt-in:
+> P2.C.1 needs real ANTHROPIC_API_KEY (`pytest tests/integration -m
+> live`), P2.C.2 needs Docker (`pytest tests/integration`). Once
+> both pass on a live host, flip the ⚠️ to ✅.
 
 **Highest-value next:** P2.A.3 + P2.D.1 + P2.D.2 + P2.E.1 + P2.E.3 (3–5 days). Completes
 the visible API surface. After this, the React frontend (P2.G) can

@@ -58,6 +58,21 @@ A complete end-to-end Python implementation of the V1 scope from
 - ✅ No Azure DevOps integration
 - ✅ Rules in YAML with hot reload (not in code)
 
+## Phase 2 progress
+
+**Sprint 1 (2026-05-19):** Foundational wiring landed on
+`phase-2-sprint-1`. Commits `bb2e39a` (P2.A.1), `2b94c70` (P2.B.1),
+`cedeab3` (P2.C.1 scaffolding), `25a3617` (P2.C.2 scaffolding).
+
+- ✅ `app.state.session_maker` populated by lifespan via new `app/db.py`
+  factory; `get_session` no longer raises RuntimeError
+- ✅ `app.state.queue = InMemoryJobQueue()` as the dev default;
+  `get_job_queue` works end-to-end (test_routers can drop the
+  `_StubQueue` override in a future cleanup)
+- ⚠️ Live integration tests written but not yet executed (P2.C.1 needs
+  ANTHROPIC_API_KEY; P2.C.2 needs Docker)
+- Test count: **127 passing** in ~9s (was 119)
+
 ## What's deliberately V1-stubbed
 
 Items where the contract is in place but the deep implementation is gated
