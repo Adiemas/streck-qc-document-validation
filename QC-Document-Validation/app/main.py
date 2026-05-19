@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.middleware.context import JobContextMiddleware, configure_logging
-from app.routers import debug, field_results, files, jobs, uploads, verifications
+from app.routers import debug, field_results, files, jobs, metrics, uploads, verifications
 
 configure_logging()
 log = structlog.get_logger()
@@ -33,6 +33,7 @@ async def lifespan(app: FastAPI):
     from app.integrations.blob_storage import BlobStore
     from app.services.notifications import build_notification_service
     from app.services.rule_loader import RuleLoader
+    from app.services.metrics import MetricsRegistry
     from app.services.validation import ValidationEngine
     from app.workers.queue import build_job_queue
 
@@ -44,6 +45,11 @@ async def lifespan(app: FastAPI):
         )
         app.state.anthropic = AnthropicClient()
         app.state.blob = BlobStore.from_connection_string(settings.azure_storage_conn)
+        # In-process Prometheus-format registry (P3.D.4). The lifespan
+        # owns construction so every collaborator (ExtractionService,
+        # the rate-limit middleware in a later commit) sees the same
+        # instance via the ``get_metrics_registry`` provider.
+        app.state.metrics = MetricsRegistry()
         # V1 → StubNotificationService; V2 → OutlookGraphNotificationService.
         # The factory inspects settings.notifications_enabled (docs/08 §9).
         app.state.notifications = build_notification_service(settings)
@@ -100,6 +106,7 @@ app.include_router(verifications.router)
 app.include_router(field_results.router)
 app.include_router(files.router)
 app.include_router(jobs.router)
+app.include_router(metrics.router)
 
 # Debug router only in non-production
 if settings.environment != "production":

@@ -125,6 +125,22 @@ def get_job_queue(request: Request):
     return queue
 
 
+def get_metrics_registry(request: Request):
+    """Provider for the in-process metrics registry (P3.D.4).
+
+    Lifespan attaches a ``MetricsRegistry`` to ``app.state.metrics`` at
+    startup. Tests that hit ``GET /metrics`` without firing lifespan get
+    a fresh empty registry constructed on first call — same lazy-init
+    pattern as ``get_idempotency_store`` below.
+    """
+    registry = getattr(request.app.state, "metrics", None)
+    if registry is None:
+        from app.services.metrics import MetricsRegistry
+        registry = MetricsRegistry()
+        request.app.state.metrics = registry
+    return registry
+
+
 def get_idempotency_store(request: Request):
     """Provider for the upload idempotency store (P3.D.2).
 

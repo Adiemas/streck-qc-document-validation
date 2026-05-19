@@ -37,6 +37,7 @@ from app.models.db import (
 from app.models.enums import FieldStatus
 from app.models.extraction import CrossDocumentExtraction, ValidationReport
 from app.services.audit import AuditService
+from app.services.metrics import MetricsRegistry
 from app.services.notifications import FailedFieldInfo, INotificationService
 from app.services.validation import ValidationEngine
 
@@ -96,6 +97,7 @@ class ExtractionService:
         audit: AuditService,
         notifications: INotificationService,
         extraction_failure_repo: ExtractionFailureRepo | None = None,
+        metrics: MetricsRegistry | None = None,
         extraction_prompt_path: str = "config/prompts/extraction.md",
         max_retries: int | None = None,
     ) -> None:
@@ -114,6 +116,11 @@ class ExtractionService:
         # QUARANTINED, but no row is written. Production wiring (the
         # extraction worker) always passes a real repo.
         self.extraction_failure_repo = extraction_failure_repo
+        # ``metrics`` mirrors the ``extraction_failure_repo`` pattern: a
+        # None default keeps every existing test-site constructor working
+        # without modification (P3.D.4). Production wires the lifespan
+        # registry; tests opt in case-by-case.
+        self.metrics = metrics
         self._extraction_prompt_path = extraction_prompt_path
         # P2.D.3: cap on transient retries before DLQ. ``None`` falls
         # back to the module-level Settings singleton so tests can
@@ -319,6 +326,8 @@ class ExtractionService:
         final_status = "FAILED" if report.fields_failed > 0 else "PASSED"
         await self.job_repo.update_status(job_id, final_status)
         await self.job_repo.set_completed(job_id)
+        if self.metrics is not None:
+            self.metrics.incr("jobs_total", labels={"status": final_status})
 
         # 8. Audit
         await self.audit.record(
@@ -424,6 +433,8 @@ class ExtractionService:
             )
         await self.job_repo.update_status(job_id, "QUARANTINED")
         await self.job_repo.set_completed(job_id)
+        if self.metrics is not None:
+            self.metrics.incr("jobs_total", labels={"status": "QUARANTINED"})
         await self.audit.record(
             job_id,
             "system",
