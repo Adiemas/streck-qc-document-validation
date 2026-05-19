@@ -58,6 +58,16 @@ class FakeJobRepo:
         if job_id in self.jobs:
             self.jobs[job_id].completed_at = datetime.now(timezone.utc)
 
+    async def update_denormalized(
+        self,
+        job_id: UUID,
+        lot_number: Optional[str],
+        po_number: Optional[str],
+    ) -> None:
+        if job_id in self.jobs:
+            self.jobs[job_id].lot_number = lot_number
+            self.jobs[job_id].po_number = po_number
+
 
 @dataclass
 class _RunRecord:

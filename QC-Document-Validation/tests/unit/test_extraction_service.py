@@ -216,6 +216,33 @@ async def test_audit_log_records_start_and_completion_events(validator):
 
 
 @pytest.mark.asyncio
+async def test_lot_number_and_po_number_backfilled_on_job_row(validator):
+    """P2.D.1: after extraction the orchestrator must denormalize lot_number
+    and po_number from the extracted Production Order onto the parent
+    VerificationJob row so the review queue can list by lot."""
+    extraction = build_extraction(
+        po_overrides={"lot_number": "LOT-77-Z", "po_number": "PO-555111"},
+    )
+    job_id, anthropic, blob, job_repo, run_repo, fr_repo, audit_repo, notif = await _wire(extraction)
+
+    svc = ExtractionService(
+        anthropic=anthropic,
+        blob=blob,
+        validator=validator,
+        job_repo=job_repo,
+        run_repo=run_repo,
+        field_result_repo=fr_repo,
+        audit=AuditService(audit_repo),
+        notifications=notif,
+    )
+    await svc.process_job(job_id)
+
+    job = job_repo.jobs[job_id]
+    assert job.lot_number == "LOT-77-Z"
+    assert job.po_number == "PO-555111"
+
+
+@pytest.mark.asyncio
 async def test_notification_failure_does_not_crash_the_job(validator):
     """Per docs/08 §12.1: notification failures must not roll back the job."""
 

@@ -121,6 +121,15 @@ class ExtractionService:
         # 6. Persist field results
         await self.field_result_repo.insert_many(job_id, report.field_results)
 
+        # 6a. Backfill denormalized lot_number + po_number on the parent
+        # VerificationJob row so the review queue can list jobs by lot
+        # without a deep JSONB query. Either may be None — pass through.
+        await self.job_repo.update_denormalized(
+            job_id,
+            lot_number=extraction.production_order.lot_number.value,
+            po_number=extraction.production_order.po_number.value,
+        )
+
         # 7. Finalize status
         final_status = "FAILED" if report.fields_failed > 0 else "PASSED"
         await self.job_repo.update_status(job_id, final_status)

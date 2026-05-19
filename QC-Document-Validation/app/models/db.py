@@ -268,6 +268,24 @@ class JobRepo:
             row.completed_at = datetime.now(timezone.utc)
             await self._s.flush()
 
+    async def update_denormalized(
+        self,
+        job_id: UUID,
+        lot_number: Optional[str],
+        po_number: Optional[str],
+    ) -> None:
+        """Backfill the denormalized ``lot_number`` and ``po_number`` columns.
+
+        Called by ``ExtractionService`` after extraction completes so the
+        review queue can list jobs by lot without a deep JSONB query. Either
+        value may be ``None`` — pass through.
+        """
+        row = await self.get(job_id)
+        if row is not None:
+            row.lot_number = lot_number
+            row.po_number = po_number
+            await self._s.flush()
+
 
 class ExtractionRunRepo:
     def __init__(self, session: AsyncSession) -> None:
