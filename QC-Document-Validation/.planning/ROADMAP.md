@@ -404,6 +404,18 @@ real backends." Everything else builds on it.
 > Route count 14 → 15. Middleware count 2 → 3 (CORS → RateLimit →
 > JobContext → app). Lint delta 261 → 269 (informational). Verification
 > verdict: GREEN.
+>
+> **Wave F status (2026-05-19, single-agent worktree track):** 1 agent
+> at `.worktrees/f1-lint` landed 4 atomic commits cherry-picked onto
+> `main`. Pure cleanup — no semantic changes except 1 F821 real-bug fix
+> (missing `UUID` import in `test_repos_fakes.py`). P2.H.4 partial:
+> `f0b1f6b` autofix sweep (UP045/UP017/I001/UP035/UP037/F401/UP041),
+> `6452e3a` B008 per-file-ignores for routers + dependencies.py in
+> pyproject.toml, `0db9e5c` F821 import fix, `fe05f79` mop-up
+> (B904/F841/UP007/E702 + 3 UP042 noqa for str-Enum migration deferred
+> to a future wave). Ruff 269 → 0. Test count 255 → 255 (no regressions).
+> P2.H.4 itself (flip CI gate from `continue-on-error: true` → false) is
+> now a 1-line follow-up. Verification verdict: GREEN.
 
 **Highest-value next:** P2.A.3 + P2.D.1 + P2.D.2 + P2.E.1 + P2.E.3 (3–5 days). Completes
 the visible API surface. After this, the React frontend (P2.G) can

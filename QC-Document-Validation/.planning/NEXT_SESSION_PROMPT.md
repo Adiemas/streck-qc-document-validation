@@ -3,41 +3,43 @@
 Copy/paste the block below into a new Claude Code session opened at the
 repo root: `C:\Users\ethan\AIEngineering\streck-QC-Document-Validation\`
 
-> Generated at the end of the 2026-05-19 session that closed Waves A, B,
-> and C. HEAD on `main` is `3aa2093` (docs sync for Wave B+C close-out).
-> 207 tests passing in ~15s. Verification verdict: GREEN.
+> Generated at the end of the 2026-05-19 session that closed Waves D, E,
+> and F. HEAD on `main` is `fe05f79` (last Wave F lint commit; docs-sync
+> at session end will roll forward by one commit). 255 tests passing in
+> ~14s. Ruff: 0 errors. Verification verdict: GREEN.
 
 ---
 
-You are joining the Streck QC Document Verification project mid-Phase 3.
-The V2 feature set is **mostly shipped behind config flags** (Outlook
-Graph notifications, self-healing extraction pipeline, downloadable PDF
-reports, idempotency on uploads, periodic Anthropic Files cleanup).
-The remaining Phase 3 work is the long tail: cassettes + live tests for
-the Graph integration, observability glue (rate-limit middleware,
-`/metrics`, send-failure alerts), the auditor-friendly report variant,
-and a handful of API/CLI surface gaps from Phase 2 that didn't block V2.
+You are joining the Streck QC Document Verification project deep into
+Phase 3. The V2 feature set is **fully shipped behind config flags** —
+Outlook Graph notifications, self-healing pipeline, downloadable PDF
+reports, idempotency on uploads, Files-API cleanup, retry-with-DLQ,
+rate-limit middleware, `/metrics` Prometheus endpoint, and the entire
+P2.E router surface (review queue, reissue, debug trace, debug replay).
+What remains is the long tail: cassettes + live tests for Graph (gated
+on M365), CLI completion against real DB, the React frontend (P2.G,
+independent workstream), the auditor-friendly report variant, and
+production hardening (P5.*).
 
 ## YOUR DOMINANT WORKING PATTERN: worktree-first agent waves
 
-The previous session validated three dispatch patterns. Use the one
-that matches your wave's file-scope profile:
+The last 3 sessions validated three dispatch patterns. Default to
+worktree parallel.
 
-| Pattern | When to use | Cost | Race risk |
-|---|---|---|---|
-| **In-tree parallel** (all agents on `main` working tree) | 2 agents max, scopes entirely non-overlapping | Cheapest setup | **Real.** Wave A (4 agents) and Wave B (3 agents) each hit races where one agent's `git add` swept in another's untracked files. Recoverable via soft-reset + restore-staged, but costs ~30s per recovery + cognitive load |
-| **Worktree parallel** (each agent in `.worktrees/<name>/` on its own branch) | 2-4 agents with any chance of file overlap; the strict isolation default | Worktree creation + cherry-pick to merge | **None observed.** Wave C (2 agents in worktrees) finished with zero git issues |
-| **Sequential** (one agent at a time) | When pre-conditions chain (item B depends on item A's commits) | No parallelism benefit | None |
+| Pattern | When | Race risk |
+|---|---|---|
+| **Worktree parallel** (each agent in `.worktrees/<name>/` on its own branch) | 2-4 agents; any chance of file overlap | **None observed across 6 waves** |
+| **In-tree parallel** (all agents on `main` working tree) | 2 agents max, scopes entirely non-overlapping | Real (Wave A/B hit git races; ~30s recovery each) |
+| **Sequential** | When pre-conditions chain (B depends on A's commits) | None |
 
-**Default to worktree dispatch.** The mechanics:
+**Default: worktree dispatch.** Mechanics:
 
 ```bash
 cd <repo-root>
 git worktree add .worktrees/<agent-name> -b wave-<id>-<slug> main
-# .worktrees/ is already in .gitignore from b1eeb0f
 ```
 
-Each agent's prompt should include:
+Each agent's prompt MUST include:
 
 ```
 WORKTREE_ROOT = C:/Users/ethan/AIEngineering/streck-QC-Document-Validation/.worktrees/<name>
@@ -46,9 +48,10 @@ BRANCH        = wave-<id>-<slug>
 ```
 
 — with the explicit instruction: "All `Read`/`Write`/`Edit` calls must
-use absolute paths under `WORKTREE_ROOT`. All `Bash` calls must `cd` into
-`PROJECT_ROOT` first." When the agent reports DONE with its branch SHA,
-cherry-pick onto `main`:
+use absolute paths under `WORKTREE_ROOT`. All `Bash` calls must `cd`
+into `PROJECT_ROOT` first." When the agent reports DONE, cherry-pick
+each commit (smaller branch first to minimize cherry-pick conflicts on
+shared files like `tests/unit/test_routers.py` or `app/main.py`):
 
 ```bash
 git cherry-pick <sha1> [<sha2> ...]
@@ -58,52 +61,54 @@ git branch -D wave-<id>-<slug>
 
 The Agent tool's `isolation: "worktree"` parameter does NOT work in this
 repo because the harness CWD (`QC-Document-Validation/`) isn't the git
-root — `.git/` is one level up. Use manual worktrees.
+root — `.git/` is one level up. Always use manual worktrees.
 
-## Every productive session is a sequence of WAVES
+## Wave cadence pattern
 
-  1. Plan the wave: identify 2-4 ROADMAP items. Build the file-scope
-     conflict matrix BEFORE dispatching. If two items would touch the
-     same file (most commonly `app/main.py`, `app/models/db.py`,
-     `app/services/extraction.py`), either sequence them or merge into
-     one agent prompt.
-  2. **Default: dispatch in worktrees.** Each agent gets its own branch.
-     Each agent's prompt: rich context, file ownership, forbidden files,
-     commit format, verification commands. `run_in_background: true`.
-  3. While agents work, do useful main-context work that doesn't touch
-     their files (read docs, plan next wave, update docs outside the
-     agent scope).
-  4. As each agent completes, the harness notifies you. Do NOT poll or
-     read the task output file.
-  5. After ALL agents in the wave report DONE, dispatch ONE foreground
-     verification agent to run the full test suite + sanity checks and
-     report GREEN | YELLOW | RED in ≤250 words. Keeps raw test output
-     OUT of your main context.
-  6. If GREEN: cherry-pick each agent's commits into `main` in
-     dependency order, run final verification, commit the docs-sync
-     (ROADMAP ✅ + POC_SUMMARY status block + code-dir CLAUDE.md
-     updates). Tear down worktrees + branches.
-  7. If YELLOW or RED: dispatch a fix agent with a tight repro + the
-     verification output.
-  8. Repeat for the next wave.
+Every productive session is a sequence of WAVES:
 
-Cadence targets (validated last session):
-  - Wave latency: 20-45 minutes dispatch → cherry-pick → close
-  - Wave breadth: 2-4 items closed per wave
-  - Session output: 3-4 waves = 8-15 items shipped
-  - Main-context cost per wave: ~5-10k tokens (because tests, full
-    diffs, and big edits live inside agents)
+1. **Plan the wave** — pick 2-4 ROADMAP items. Build a file-scope
+   conflict matrix BEFORE dispatching. Both Wave D and Wave E had two
+   agents that touched shared files (`test_routers.py`, `extraction.py`,
+   `config.py`) — additive changes in non-overlapping sections always
+   auto-merged at cherry-pick time. Truly conflicting scope (e.g. lint
+   cleanup that touches every file vs. agents adding new lines to the
+   same files) needs to run in a separate wave.
+2. **Dispatch in worktrees.** `run_in_background: true`. Each prompt:
+   rich context, file ownership, forbidden files, commit format,
+   verification commands.
+3. **While agents work, do useful main-context work that does NOT
+   touch their files.** Reading docs, planning the next wave, writing
+   the next-session prompt are good options. Writing files in main is
+   risky if it overlaps any agent's scope.
+4. As each agent completes, the harness notifies you. **Do NOT poll
+   or read the task output file.**
+5. After ALL agents report DONE, dispatch ONE foreground verification
+   agent to run the full test suite + sanity checks and report
+   GREEN | YELLOW | RED in ≤250 words. Keeps raw test output OUT of
+   your main context.
+6. If GREEN: cherry-pick commits in dependency order (typically
+   smaller branch first), commit the docs-sync (ROADMAP ✅ +
+   POC_SUMMARY status block + relevant CLAUDE.mds), tear down
+   worktrees + branches.
+7. If YELLOW or RED: dispatch a fix agent with a tight repro + the
+   verification output.
 
-Anti-patterns that erode cadence:
-  - In-tree parallel dispatch when worktree isolation would cost
-    nothing extra
-  - Doing 1 item at a time in main context when 2-4 could run in parallel
-  - Running pytest yourself instead of a verification agent
-  - Reading the full sub-agent transcript instead of trusting the
-    summary
-  - Letting tasks linger in `in_progress` after the agent reports DONE
-  - Forgetting to remove worktrees after merging (`git worktree list`
-    will accumulate stale entries)
+**Cadence targets (validated across 6 waves now):**
+- Wave latency: 15-40 minutes dispatch → cherry-pick → close
+- Wave breadth: 1-4 items per wave (Wave F was 1 wide-scope item; D/E
+  were 2-3 items each)
+- Session output: 3-4 waves = 6-15 items shipped
+- Main-context cost per wave: ~5-10k tokens (because tests, full diffs,
+  and big edits live inside agents)
+
+Anti-patterns:
+- In-tree parallel dispatch when worktree isolation would cost nothing
+- Doing 1 item at a time in main when 2-3 could parallel-run
+- Running pytest yourself instead of a verification agent
+- Reading full sub-agent transcripts instead of trusting the summary
+- Letting tasks linger in `in_progress` after the agent reports DONE
+- Forgetting to remove worktrees after merging
 
 ## CRITICAL: skills first, raw tools second
 
@@ -112,11 +117,11 @@ Three skill systems are available. Invoke BEFORE using raw tools.
 
 ### superpowers (process discipline)
 - `superpowers:using-superpowers` (auto-loaded)
+- `superpowers:subagent-driven-development` — DEFAULT for this project
 - `superpowers:dispatching-parallel-agents` — when 2+ items have
   non-overlapping file scopes
 - `superpowers:using-git-worktrees` — REQUIRED before manual worktree
-  setup (we've validated the pattern; load to refresh the safety steps)
-- `superpowers:subagent-driven-development` — DEFAULT for this project
+  setup (pattern validated 6 waves; reload to refresh safety steps)
 - `superpowers:executing-plans` — once per ROADMAP wave
 - `superpowers:test-driven-development` — every pure-logic change
 - `superpowers:systematic-debugging` — when something's broken
@@ -135,106 +140,111 @@ Three skill systems are available. Invoke BEFORE using raw tools.
 ## Read first (~10 minutes)
 
 1. `CLAUDE.md` (repo root) — project invariants, doc map
-2. `QC-Document-Validation/CLAUDE.md` — code dir entry + current status
-   (V1 + Phase 2 Sprint 1/2 + Wave A/B/C all merged; 207 tests)
+2. `QC-Document-Validation/CLAUDE.md` — code dir entry; current status
+   (Waves A–F merged; 255 tests; 0 ruff errors)
 3. `QC-Document-Validation/.planning/CLAUDE.md` — 3 planning docs map
-4. `QC-Document-Validation/.planning/POC_SUMMARY.md` — Wave A/B/C status
+4. `QC-Document-Validation/.planning/POC_SUMMARY.md` — Wave A–F status
    blocks at the bottom
-5. `QC-Document-Validation/.planning/ROADMAP.md` — Phase 3 ✅ items
-   marked, Wave D candidates open
-6. `QC-Document-Validation/app/services/CLAUDE.md` — new services map
-   (ReportWriter, OutlookGraphNotificationService, IdempotencyStore)
-7. `QC-Document-Validation/app/workers/CLAUDE.md` — new workers
-   (self_heal_worker, file_cleanup_worker)
+5. `QC-Document-Validation/.planning/ROADMAP.md` — Phase 3 mostly ✅;
+   remaining items grouped at end of each section
+6. `QC-Document-Validation/app/services/CLAUDE.md` — services map
+   (now includes MetricsRegistry; ExtractionService gained `metrics`
+   and `max_retries` kwargs)
+7. `QC-Document-Validation/app/routers/CLAUDE.md` — routes map (15
+   routes now; middleware order doc)
 
 ## What's done at HEAD (do NOT redo)
 
-`main` branch, HEAD `3aa2093`. 23 commits since `ed1442b` (Phase 2 Sprints
-1+2 merge).
+`main` HEAD includes 6 waves' worth of work since `ed1442b` (Phase 2
+Sprints 1+2 merge):
 
-**Wave A (Phase 2 closeout):** P2.A.2 Alembic + 0001 baseline,
-P2.A.5/.6/.7 repo methods (`AuditRepo.list`, `ExtractionRunRepo.get_for_job`,
-`JobRepo.list` with pagination), P2.B.2 per-job AsyncSession in worker,
-P2.B.4 `WORKER_BACKEND` flag + `build_job_queue` factory, P2.H.1 GitHub
-Actions CI matrix (3.11 + 3.12), P2.H.3 `.gitattributes`. Test count
-141 → 155.
+**Wave A:** P2.A.2 (Alembic), P2.A.5/.6/.7 (repo methods), P2.B.2 (per-job
+session), P2.B.4 (WORKER_BACKEND flag), P2.H.1 (GitHub Actions),
+P2.H.3 (.gitattributes). 141 → 155 tests.
 
-**Wave B (Phase 3 V2 primary):** P3.A.1/.2/.3/.6 Outlook Graph
-notifications (`GraphMailClient` chokepoint + `OutlookGraphNotificationService`
-+ `build_notification_service` factory + tenacity retry on `APIError` 429/5xx,
-all lazy-imported so unit tests run without msgraph-sdk installed).
-P3.B.1/.2 self-healing pipeline (`SchemaViolationError` quarantine path +
-`ExtractionFailureRepo` + `self_heal_worker` pure loop). P3.C.1/.2/.3
-downloadable PDF reports (`ReportWriter` + annotated source pages +
-`/report.pdf` endpoint). Test count 155 → 190.
+**Wave B:** P3.A.1/.2/.3/.6 (Outlook Graph), P3.B.1/.2 (self-healing
+pipeline), P3.C.1/.2/.3 (downloadable PDF reports). 155 → 190 tests.
 
-**Wave C (Phase 3 polish, in isolated worktrees):** P3.D.2 idempotency
-on uploads (`Idempotency-Key` + SHA-256 fingerprint + `InMemoryIdempotencyStore`).
-P2.D.4 Anthropic Files cleanup periodic worker (`AnthropicClient.list_files()`
-+ `file_cleanup_worker.run_file_cleanup_loop`). Test count 190 → 207.
+**Wave C (worktree):** P3.D.2 (idempotency), P2.D.4 (Files cleanup
+worker). 190 → 207 tests.
 
-Test count: **207 unit+replay passing in ~15s**. Lint count climbed
-182 → 252 (informational; CI marks ruff as `continue-on-error`).
+**Wave D (worktree):** P2.E.2 (`GET /api/jobs`), P2.E.4 (reissue),
+P2.E.5 (debug trace), P2.E.6 (debug replay). 207 → 220 tests.
+Routes 12 → 14.
 
-## What still needs work
+**Wave E (worktree):** P2.D.3 (retry counter + DLQ), P3.D.1
+(`RateLimitMiddleware`), P3.D.4 (`/metrics` Prometheus). 220 → 255
+tests. Routes 14 → 15. Middleware 2 → 3.
 
-### Recommended Wave D dispatch (worktree-first; pick 2-4)
+**Wave F (worktree, single agent):** P2.H.4 partial — full ruff
+cleanup, 269 → 0 errors. 1 real F821 bug fix; everything else pure
+formatting. Tests 255 → 255 (no regressions).
+
+## What still needs work (Wave G candidates)
+
+### Recommended Wave G dispatch (worktree-first; pick 2-3)
 
 | Agent | Items | Files | Effort | Conflicts |
 |---|---|---|---|---|
-| D1 | P2.E.2 review queue + P2.E.4 reissue | `app/routers/jobs.py` (new) OR extend `verifications.py`; `app/main.py` (register if new router); tests | M+S | main.py only |
-| D2 | P2.E.5 debug trace + P2.E.6 debug replay | `app/routers/debug.py`; tests | S+S | none |
-| D3 | Lint cleanup (task #15) | ALL of `app/`, `tests/` — ruff --fix run + manual review for B008/UP045/I001 | M | wide-scope (worktree mandatory) |
-| D4 | P3.D.1 rate-limit + P3.D.4 /metrics | `app/middleware/rate_limit.py` (new), `app/routers/metrics.py` (new), `app/main.py` (register); tests | M+S | main.py only (conflicts with D1 if D1 also touches main.py) |
-| D5 | P2.F.1 db status + P2.F.4 replay-from-db CLI | `app/cli/commands/db.py`, `app/cli/commands/replay.py`; tests | S+S | none |
+| G1 | P2.H.4 CI gate flip + P2.H.5 coverage gate | `.github/workflows/test.yml` | S | none |
+| G2 | P3.C.5 auditor-friendly report variant | `app/services/report_writer.py`, `app/routers/verifications.py` (new endpoint or query flag) | M | report_writer.py only |
+| G3 | P2.F.1 db status + P2.F.4 replay-from-db CLI | `app/cli/commands/db.py`, `app/cli/commands/replay.py` | S+S | none |
+| G4 | P3.B.5 schema-violation rate metrics | `app/services/extraction.py` (instrumentation), `app/services/metrics.py` (counter names) | S | extraction.py only — defer if G2 also touches it |
+| G5 | P3.D.3 per-job webhook | `app/services/webhooks.py` (new), `app/config.py` | M | config.py only |
+| G6 | P2.A.8 `testcontainers[postgres]` in pyproject | `pyproject.toml`, possibly `tests/conftest.py` | S | none |
 
-Suggested wave: **D1 + D2 + D3** in parallel worktrees. D1 conflicts
-with D4 on main.py, so push D4 to a later wave. D5 (CLI) is independent
-and small — bundle with D2 if you want a 4th agent.
+**Suggested Wave G:** G1 + G3 + G6 in parallel worktrees. All low-risk,
+small, independent. G1 unblocks strict CI; G3 fills out the dev CLI;
+G6 makes integration tests runnable.
 
-### Phase 3 follow-ons (smaller, post-V2)
+### Larger Wave H candidates
 
-- **P3.A.4** Graph cassette recording — gated on M365 admin or hand-craft
-  a minimal cassette; current contract test is module-skipped
+- P3.B.4 fixture-worthy promotion flow (auto-fixture creation)
+- P3.C.5 + supporting work to enrich auditor PDF
+- UP042 `(str, Enum)` → `StrEnum` migration with serialization snapshot
+  tests (3 noqa'd in Wave F)
+- `JobStatus` enum to replace bare strings — `QUARANTINED` and
+  `FAILED_PERMANENTLY` keep accumulating
+
+### Phase 3 follow-ons gated on external blockers
+
+- **P3.A.4** Graph cassette recording — gated on M365 admin or
+  hand-crafted minimal cassette; current contract test module-skipped
 - **P3.A.5** live Graph smoke test recipe — gated on M365 admin
-- **P3.A.7** alert on `notification_send_failed` rate — needs P5.B.* observability
-- **P3.B.3** triage UI for quarantined extractions — frontend, blocked on P2.G
-- **P3.B.4** "mark as fixture-worthy" flow — auto-creates a fixture from corrected response
-- **P3.B.5** schema-violation rate metrics — small, depends on observability
-- **P3.C.4** frontend "Download report" button — frontend, blocked on P2.G
-- **P3.C.5** auditor-friendly report variant — join `extracted_fields` + `discrepancies` for richer per-field values; **task #10 tracks**
-- **P3.D.3** per-job webhook (alt to email)
+- **P3.A.7** alert on `notification_send_failed` rate — needs P5.B.*
+  observability stack
+- **P3.B.3** triage UI for quarantined extractions — frontend, blocked
+  on P2.G
+- **P3.C.4** frontend "Download report" button — frontend, blocked on
+  P2.G
 
 ### Phase 2 closeout still open
 
-- **P2.A.8** add `testcontainers[postgres]` to pyproject → integration tests run
+- **P2.A.8** testcontainers[postgres] in pyproject → unblocks integration
+  tests (proposed for Wave G)
 - **P2.B.3** worker integration test via docker-compose
 - **P2.C.1-3** live Anthropic smoke tests + cassette capture (paid)
 - **P2.C.4** live Redis round-trip
-- **P2.D.3** retry-on-transient counter (small, touches extraction.py)
-- **P2.F.2/.3/.5** richer CLI commands (db dump, highlight, compare-prompts)
+- **P2.F.2/.3/.5** richer CLI commands (db dump, highlight,
+  compare-prompts)
 - **P2.G.*** entire React frontend (independent workstream)
 - **P2.H.2** snapshot-drift PR bot
-- **P2.H.4** lint+mypy CI gates — **blocked by task #15 lint cleanup**
-- **P2.H.5** coverage gate
 
-### Backlog tasks from previous session
+### Backlog tasks from previous sessions
 
 - **#9** Highlighter refactor — `highlighting.py` is path-based but
   `ReportWriter` wanted an in-memory `fitz.Document`. Factor the loop
   if a third caller emerges.
-- **#10** P3.C.5 (auditor report variant)
-- **#13** Introduce `JobStatus` enum — currently bare strings; new
-  `QUARANTINED` value joined the set in P3.B.1
+- **#10** P3.C.5 auditor variant — proposed for Wave G
+- **#13** `JobStatus` enum — currently bare strings; PASSED, FAILED,
+  QUARANTINED, FAILED_PERMANENTLY all in the wild
 - **#14** Live/contract test for `self_heal_worker._main()` before
   cron-on
-- **#15** Lint cleanup (252 → target ~150 errors)
 
 ### External-blocker conversations to continue
 
-Drop polite pings; corp IT moves slowly:
-- **M365 admin** for `Mail.Send` Graph permission — gates P3.A.4 cassette
-  recording + P3.A.5 live test. ~1-2 weeks corp IT typical
+- **M365 admin** for `Mail.Send` Graph permission — gates P3.A.4/.5.
+  Typical lag: 1-2 weeks
 - **Cloud team** for Azure subscription + deploy target (P5.D.*)
 - **Regulatory Affairs** for retention sign-off + ZDR confirmation
   (P5.C.3, P5.E.1)
@@ -250,31 +260,32 @@ Drop polite pings; corp IT moves slowly:
 - **Concise chat, depth in committed files.**
 - **Commit per-item with `[P2.X.Y]` / `[P3.X.Y]` ROADMAP IDs.** Format:
     `<scope>: <imperative summary> [P3.X.Y]`
-  HEREDOC for body; include 2-3 line why + impact.
+  HEREDOC for body; include 2-3 line why + impact. End each commit body
+  with `Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>`.
 - **Match patterns in CLAUDE.md files.** Subdirectory CLAUDE.mds are
-  the single source of truth for layer responsibilities. Last session
-  updated services/, integrations/, workers/, and tests/ CLAUDE.mds —
-  they reflect current state.
+  the single source of truth for layer responsibilities. After every
+  wave check whether the touched layer's CLAUDE.md still reflects
+  reality.
 - **Update ROADMAP.md as items complete.** Mark ✅; reference commit
   SHA. Same for POC_SUMMARY.md.
 - **Don't make user decisions** for framework / env / deploy choices.
   Ask once with AskUserQuestion, then proceed.
-- **Use worktree isolation by default for parallel agents.** The git-race
-  recovery cost in main-tree dispatch isn't worth saving the worktree
-  setup overhead.
+- **Use worktree isolation by default for parallel agents.** Six waves
+  in, zero regrets.
 
 ## Hard rules — do not violate
 
 1. Production Order is always source of truth
 2. Source PDFs immutable (annotate copies, never originals)
-3. Binary PASS/FAIL — no severity tiers ever
+3. Binary PASS/FAIL — no severity tiers ever (verified by
+   `test_no_severity_field_anywhere`)
 4. Citations always on
 5. Verbatim + normalized values both persisted
 6. No PHI / trend analytics / Slack / Teams / Azure DevOps
-7. Outlook email only (V2 Graph; V1 stub; both still bound via
+7. Outlook email only (V2 Graph; V1 stub; both bound via
    `build_notification_service(settings)`)
 8. YAML rules with hot reload (not in code)
-9. Single chokepoint per external system (now: Anthropic, Blob, Graph)
+9. Single chokepoint per external system (Anthropic, Blob, Graph)
 
 ## QMS is permanently dropped from scope
 
@@ -287,22 +298,21 @@ features.
 
 1. Confirm `superpowers:using-superpowers` auto-loaded
 2. Read the listed docs (Explore subagent if context is tight)
-3. Run `gstack:health` for a quick codebase snapshot — establishes
-   a baseline score you compare against at session end
-4. **Dispatch Wave D as 3 worktree agents** (D1 + D2 + D3 from the
-   table above). Use the worktree pattern: create
-   `.worktrees/d1-endpoints`, `.worktrees/d2-debug-router`,
-   `.worktrees/d3-lint-cleanup`. Verify file-scope non-overlap first.
-5. While Wave D runs, do useful main-context work:
-   - Plan Wave E (P3.D.1 rate-limit + P3.D.4 /metrics + P2.D.3 retry
-     counter; conflicts with D1 on main.py so must follow)
-   - Read `docs/02_REQUIREMENTS_AND_DECISIONS.md` ADRs you haven't seen
-   - Update repo-root CLAUDE.md if you find drift
-6. As Wave D completes, dispatch a foreground verification agent to
+3. Optional: run `gstack:health` for a baseline (Wave F already drove
+   ruff to 0, so the score should be high)
+4. **Dispatch Wave G as 3 worktree agents** (G1 + G3 + G6 from the
+   table above). Create `.worktrees/g1-ci-gates`,
+   `.worktrees/g3-cli-db`, `.worktrees/g6-testcontainers`.
+5. While Wave G runs, do useful main-context work:
+   - Plan Wave H (P3.C.5 auditor PDF + P3.B.5 schema-violation
+     metrics + P3.D.3 webhook). All have isolatable scopes.
+   - Read remaining `docs/02_REQUIREMENTS_AND_DECISIONS.md` ADRs you
+     haven't seen
+6. As Wave G completes, dispatch a foreground verification agent to
    confirm GREEN. Then cherry-pick each agent's commits to `main` in
    dependency order. Tear down worktrees.
-7. **Dispatch Wave E** with rate-limit middleware + /metrics + retry
-   counter, again in worktrees.
+7. **Dispatch Wave H** with the bigger feature items, again in
+   worktrees.
 8. Repeat the cadence. Aim for 2-3 waves per session.
 9. End the session with:
    - A docs-sync commit (CLAUDE.mds + ROADMAP + POC_SUMMARY)

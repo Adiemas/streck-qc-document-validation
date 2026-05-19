@@ -56,7 +56,7 @@ make worker                     # python -m app.workers.extraction_worker
 
 ## Status (as of 2026-05-19)
 
-V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D + Wave E merged to `main`.
+V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D + Wave E + Wave F merged to `main`.
 
 **What now works end-to-end against fakes:**
 - FastAPI lifespan wires async SQLAlchemy engine + sessionmaker
@@ -128,9 +128,9 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D + Wave E merge
 **What still needs work in Phase 2:**
 - CLI completion against real DB (P2.F)
 - React frontend (P2.G) — independent workstream
-- Remaining CI infra: snapshot-drift PR bot (P2.H.2), lint+mypy gates
-  (P2.H.4 — currently 261 ruff errors, treated as `continue-on-error`),
-  coverage gate (P2.H.5)
+- Remaining CI infra: snapshot-drift PR bot (P2.H.2), coverage gate
+  (P2.H.5). **P2.H.4 lint cleanup ✅ (Wave F)** — flipping CI from
+  `continue-on-error: true` → `false` is the trivial 1-line follow-up.
 
 **Open Phase 3 work:**
 - P3.A.4–7: Graph cassette recording, live smoke test, throttle/retry

@@ -264,6 +264,35 @@ Route count 14 → 15 (+1: `/metrics`). Middleware count 2 → 3
 (CORS → RateLimit → JobContext → app, request-execution order).
 Lint delta 261 → 269 (informational). Verification verdict: GREEN.
 
+**Wave F (2026-05-19, single-agent worktree track):** Lint cleanup
+landed in 4 atomic commits from `.worktrees/f1-lint`. Pure formatting
++ 1 real-bug fix; zero semantic changes elsewhere. P2.H.4 partial:
+
+- ✅ `f0b1f6b` — Autofix sweep across `app/` + `tests/`. Resolved 263
+  errors covering UP045 (PEP 604 Optional → `X | None`), UP017
+  (`datetime.UTC` over `timezone.utc`), I001 (import order), UP035
+  (deprecated imports), UP037 (quoted annotations), F401 (unused
+  imports), UP041 (`TimeoutError` alias).
+- ✅ `6452e3a` — `pyproject.toml` `[tool.ruff.lint.per-file-ignores]`
+  exempts `app/routers/**/*.py` and `app/dependencies.py` from B008
+  (function-call-in-default-argument). That rule conflicts with the
+  FastAPI `Depends(...)` / `Body(...)` / `Query(...)` idiom.
+- ✅ `0db9e5c` — Fixed real F821 bug in `tests/unit/test_repos_fakes.py`:
+  `_seed_jobs` annotated with `list[UUID]` but only `uuid4` was
+  imported. Hidden at runtime by `from __future__ import annotations`
+  (stringified annotations), but caught by `mypy` and any consumer
+  using `typing.get_type_hints`. Added `UUID` to the import.
+- ✅ `fe05f79` — Mop-up: B904 (`raise X from err`), F841 (unused var
+  removed), UP007 (`Union[A, B]` → `A | B`), E702 (split semicolon
+  statements). 3 UP042 `str-Enum → StrEnum` migrations in
+  `app/models/enums.py` deferred to a future wave with `# noqa: UP042`
+  — `StrEnum.__str__` returns the value (`"PASS"`) vs `(str, Enum)`'s
+  `"FieldStatus.PASS"`, would ripple through Pydantic serializers.
+
+**Ruff: 269 → 0.** **Tests: 255 → 255** (no regressions). Verification
+verdict: GREEN. P2.H.4 (flip CI lint gate from `continue-on-error: true`
+→ `false`) is now a 1-line follow-up — a 2-minute commit, not a wave.
+
 ## What's deliberately V1-stubbed
 
 Items where the contract is in place but the deep implementation is gated
