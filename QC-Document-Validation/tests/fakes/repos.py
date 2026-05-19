@@ -270,3 +270,13 @@ class FakeAuditRepo:
                 "payload": payload or {},
             }
         )
+
+    async def list(self, job_id: UUID) -> list[dict[str, Any]]:
+        """Events for one job, in insertion order (≈ time order for the fake).
+
+        Mirrors ``AuditRepo.list`` — callers iterate the returned objects
+        via attribute/key access. The fake returns dicts (consistent with
+        ``insert``); the real repo returns ORM rows. Both are duck-typed
+        on ``actor``, ``action``, ``payload``, ``job_id``.
+        """
+        return [e for e in self.events if e["job_id"] == job_id]

@@ -369,6 +369,21 @@ class AuditRepo:
         )
         await self._s.flush()
 
+    async def list(self, job_id: UUID) -> list[AuditLogRow]:
+        """All audit events for a job, ordered by ``occurred_at`` ascending.
+
+        ``audit_id`` is the deterministic tiebreak for events sharing a
+        timestamp (the column is a serial bigint so insertion order is
+        preserved within a wall-clock tick).
+        """
+        stmt = (
+            select(AuditLogRow)
+            .where(AuditLogRow.job_id == job_id)
+            .order_by(AuditLogRow.occurred_at, AuditLogRow.audit_id)
+        )
+        result = await self._s.execute(stmt)
+        return list(result.scalars().all())
+
 
 class DiscrepancyRepo:
     """Persisted failed-field records with reviewer resolution state.

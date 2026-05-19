@@ -13,7 +13,11 @@ from uuid import uuid4
 
 from app.models.enums import ComparisonType, FieldStatus
 from app.models.extraction import FieldResult
-from tests.fakes.repos import FakeDiscrepancyRepo, FakeFieldResultRepo
+from tests.fakes.repos import (
+    FakeAuditRepo,
+    FakeDiscrepancyRepo,
+    FakeFieldResultRepo,
+)
 
 
 def _fr(name: str, status: FieldStatus = FieldStatus.PASS) -> FieldResult:
@@ -138,6 +142,38 @@ class TestFakeDiscrepancyRepo:
 
         out = await repo.list_open(job_a)
         assert [d.field_name for d in out] == ["lot_number"]
+
+
+class TestFakeAuditRepoList:
+    async def test_list_returns_events_for_job_in_time_order(self) -> None:
+        repo = FakeAuditRepo()
+        job = uuid4()
+        await repo.insert(job_id=job, actor="qc@streck", action="JOB_SUBMITTED")
+        await repo.insert(job_id=job, actor="worker", action="EXTRACTION_STARTED")
+        await repo.insert(job_id=job, actor="worker", action="EXTRACTION_COMPLETED")
+
+        out = await repo.list(job)
+
+        assert [e["action"] for e in out] == [
+            "JOB_SUBMITTED",
+            "EXTRACTION_STARTED",
+            "EXTRACTION_COMPLETED",
+        ]
+
+    async def test_list_scopes_to_requested_job(self) -> None:
+        repo = FakeAuditRepo()
+        job_a, job_b = uuid4(), uuid4()
+        await repo.insert(job_id=job_a, actor="qc", action="JOB_SUBMITTED")
+        await repo.insert(job_id=job_b, actor="qc", action="JOB_SUBMITTED")
+        await repo.insert(job_id=job_a, actor="worker", action="EXTRACTION_COMPLETED")
+
+        out = await repo.list(job_a)
+
+        assert [e["action"] for e in out] == ["JOB_SUBMITTED", "EXTRACTION_COMPLETED"]
+
+    async def test_list_empty_for_unknown_job(self) -> None:
+        repo = FakeAuditRepo()
+        assert await repo.list(uuid4()) == []
 
 
 # Touch FieldStatus to ensure import isn't dead — used by the helper.
