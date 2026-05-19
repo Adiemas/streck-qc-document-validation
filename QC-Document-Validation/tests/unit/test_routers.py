@@ -155,7 +155,58 @@ def test_get_verification_returns_job_when_present(client: TestClient):
     assert body["job"]["id"] == job_id
     assert body["job"]["status"] == "PENDING"
     assert body["job"]["submitted_by"] == "dev@streck.local"
-    assert "field_results" in body
+    # No field_results have been persisted yet for a freshly-uploaded job.
+    assert body["field_results"] == []
+
+
+def test_get_verification_returns_persisted_field_results(client: TestClient):
+    """P2.E.1 — GET hydrates field_results from FieldResultRepo.list."""
+    import asyncio
+
+    from app.models.enums import ComparisonType, FieldStatus
+    from app.models.extraction import FieldResult
+
+    r = client.post(
+        "/api/verifications",
+        files={
+            "po_file": ("po.pdf", b"%PDF-1.4", "application/pdf"),
+            "coc_file": ("coc.pdf", b"%PDF-1.4", "application/pdf"),
+        },
+    )
+    job_id_str = r.json()["job_id"]
+    job_id = UUID(job_id_str)
+
+    # Seed two field results directly through the fake.
+    seeded = [
+        FieldResult(
+            field_name="lot_number",
+            status=FieldStatus.PASS,
+            comparison_type=ComparisonType.EXACT,
+            explanation="match",
+        ),
+        FieldResult(
+            field_name="expiration_date",
+            status=FieldStatus.FAIL,
+            comparison_type=ComparisonType.DATE,
+            explanation="PO says 2026-01-01, COC says 2026-02-01",
+            low_confidence_flag=True,
+        ),
+    ]
+    asyncio.run(client.fakes["field_result_repo"].insert_many(job_id, seeded))
+
+    r2 = client.get(f"/api/verifications/{job_id_str}")
+    assert r2.status_code == 200
+    body = r2.json()
+    # Ordered by field_name (expiration_date < lot_number alphabetically).
+    assert [f["field_name"] for f in body["field_results"]] == [
+        "expiration_date",
+        "lot_number",
+    ]
+    fail_row = body["field_results"][0]
+    assert fail_row["status"] == "FAIL"
+    assert fail_row["comparison_type"] == "date"
+    assert fail_row["low_confidence_flag"] is True
+    assert "2026-02-01" in fail_row["explanation"]
 
 
 # ============================================================
