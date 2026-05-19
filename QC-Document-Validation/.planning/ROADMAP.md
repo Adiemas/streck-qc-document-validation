@@ -79,7 +79,7 @@ real traffic end-to-end against real Postgres / Redis / Azurite.
 |---|---|---|---|---|---|
 | P2.D.1 ✅ | Backfill `verification_jobs.lot_number` + `.po_number` after extraction | `app/services/extraction.py`, `app/models/db.py` (add `JobRepo.update_denormalized`) | P2.A.1 | S | Listing jobs by lot returns the right rows |
 | P2.D.2 ✅ | Persist `Discrepancy` rows for every FAILed field (not just `field_results`) | `app/services/extraction.py`, `app/models/db.py` | P2.A.4 | M | One Discrepancy row per FAILed field; reviewer UI can iterate them |
-| P2.D.3 | Implement retry-on-transient-claude-error counter in `verification_jobs.retry_count` | `app/services/extraction.py` | P2.A.1 | S | retry_count increments; max-3 enforced; DLQ on overflow |
+| P2.D.3 ✅ | Implement retry-on-transient-claude-error counter in `verification_jobs.retry_count` | `app/services/extraction.py`, `app/models/db.py` (`JobRepo.increment_retry`), `app/config.py` (`max_job_retries`) | P2.A.1 | S | `54cc134` — `_is_transient_anthropic_error` catches `RateLimitError`/`APIConnectionError`/`APITimeoutError`/`APIStatusError(5xx)`; increment + audit `EXTRACTION_TRANSIENT_FAILURE`; at cap → `FAILED_PERMANENTLY` + audit `EXTRACTION_DLQ` |
 | P2.D.4 ✅ | Wire Anthropic Files API cleanup to a periodic job (currently best-effort post-job) | `app/workers/file_cleanup_worker.py`, `app/integrations/anthropic_client.py` (`list_files`), `app/config.py` (`file_cleanup_max_age_days`) | — | M | Files older than `FILE_CLEANUP_MAX_AGE_DAYS` (default 7) deleted; pure loop unit-tested; live test gated `-m live` (manual) |
 
 ### P2.E — Router completion
@@ -177,10 +177,10 @@ without dev intervention.
 
 | ID | Item | Files | Depends | Effort | Acceptance |
 |---|---|---|---|---|---|
-| P3.D.1 | Rate-limiting on `POST /api/verifications` (per-user, per-minute) | `app/middleware/rate_limit.py` | — | M | 429 returned past threshold; tested |
+| P3.D.1 ✅ | Rate-limiting on write methods (per-user, per-minute) | `app/middleware/rate_limit.py`, `app/main.py`, `app/config.py` | — | M | `89708bf` — `RateLimitMiddleware` + `InMemoryRateLimitStore` token-bucket; 4-tier actor resolution (user_var → Authorization → X-Forwarded-For → client host); `RATE_LIMIT_PER_MINUTE` (default 60) + `RATE_LIMIT_ENABLED`; 429 + `Retry-After: 60` on overflow; `rate_limit_throttled_total` counter |
 | P3.D.2 ✅ | Idempotency keys for upload (catch double-clicks) | `app/routers/uploads.py`, `app/services/idempotency.py`, `app/dependencies.py` (`get_idempotency_store`) | — | S | `Idempotency-Key` header + SHA-256(po‖coc) fingerprint; in-memory store (durable Redis is P3.D.2.b follow-on); 409 on key reuse with different content |
 | P3.D.3 | Per-job webhook (V2 alternative to email for downstream automation) | `app/services/webhooks.py` | — | M | Optional; off by default; documented |
-| P3.D.4 | `GET /metrics` for Prometheus scrape | `app/routers/metrics.py` | — | S | Standard counters: jobs_total, claude_latency_ms, etc. |
+| P3.D.4 ✅ | `GET /metrics` for Prometheus scrape | `app/routers/metrics.py`, `app/services/metrics.py`, `app/dependencies.py` | — | S | `f5e1103` — `MetricsRegistry` (pure service: `incr`/`observe`/`to_prometheus_text`); `GET /metrics` returns Prometheus 0.0.4 text; `ExtractionService` wires `jobs_total{status=...}` at terminal-state transitions; counters wired for `rate_limit_throttled_total`; further callsites left to P5.B.* |
 
 ---
 
@@ -391,6 +391,19 @@ real backends." Everything else builds on it.
 > in ~19s. Route count 12 → 14. Lint delta 252 → 261 (informational;
 > P2.H.4 still blocked on dedicated cleanup pass). Verification verdict:
 > GREEN.
+>
+> **Wave E status (2026-05-19, parallel-agent worktree track):** 2 agents
+> at `.worktrees/e1-rate-limit-metrics` and `.worktrees/e2-retry-counter`
+> landed 3 atomic commits cherry-picked onto `main`. Both agents touched
+> `app/config.py` + `app/services/extraction.py`; git auto-merged because
+> the changes were additive at different sections. Closes the
+> operational-polish trio. P2.D.3 ✅ (`54cc134` retry counter + DLQ on
+> overflow), P3.D.1 ✅ (`89708bf` `RateLimitMiddleware` per-user
+> token-bucket), P3.D.4 ✅ (`f5e1103` `MetricsRegistry` + `GET /metrics`
+> Prometheus endpoint). Test count 220 → 255 passing (+35) in ~14s.
+> Route count 14 → 15. Middleware count 2 → 3 (CORS → RateLimit →
+> JobContext → app). Lint delta 261 → 269 (informational). Verification
+> verdict: GREEN.
 
 **Highest-value next:** P2.A.3 + P2.D.1 + P2.D.2 + P2.E.1 + P2.E.3 (3–5 days). Completes
 the visible API surface. After this, the React frontend (P2.G) can

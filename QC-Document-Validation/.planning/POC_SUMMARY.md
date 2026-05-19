@@ -222,6 +222,48 @@ Lint delta 252 → 261 (informational; P2.H.4 still gated on a dedicated
 cleanup pass — proposed as Wave E or later). Verification verdict: GREEN.
 Worktree isolation pattern continues to deliver zero git races.
 
+**Wave E (2026-05-19, parallel-agent worktree track):** 2 agents at
+`.worktrees/e1-rate-limit-metrics` and `.worktrees/e2-retry-counter`
+landed 3 atomic commits. Both touched `config.py` + `extraction.py`;
+the additive nature of the changes let git auto-merge handle the
+cherry-picks. Operational-polish trio shipped.
+
+- ✅ **P2.D.3** (`54cc134`) — Retry-on-transient enforcement.
+  `_is_transient_anthropic_error` classifies SDK exceptions
+  (`RateLimitError`, `APIConnectionError`, `APITimeoutError`,
+  `APIStatusError(status_code>=500)`); `JobRepo.increment_retry` bumps
+  the column atomically; on overflow (`>= max_job_retries`) the job
+  transitions to bare-string `FAILED_PERMANENTLY` with audit
+  `EXTRACTION_DLQ` (the orchestrator returns a synthetic empty
+  `ValidationReport` mirroring the quarantine branch — does not
+  re-raise so the worker doesn't bubble-to-DLQ on top of the DLQ).
+  Non-transient errors bubble unchanged. `FakeAnthropicClient.errors_to_raise`
+  FIFO queue added for test injection.
+- ✅ **P3.D.1** (`89708bf`) — `RateLimitMiddleware` per-user/per-minute
+  token bucket. `InMemoryRateLimitStore` with auto-cleanup of stale
+  buckets. 4-tier actor resolution because middleware runs *before*
+  routes (so `user_var` ContextVar is usually empty): `user_var` →
+  `Authorization` header → `X-Forwarded-For` → `request.client.host`.
+  Only `POST`/`PATCH`/`PUT`/`DELETE` enforced; `GET` always allowed.
+  `Settings.rate_limit_enabled` (default True) +
+  `Settings.rate_limit_per_minute` (default 60). 429 with
+  `Retry-After: 60` header on throttle. Increments
+  `rate_limit_throttled_total` counter.
+- ✅ **P3.D.4** (`f5e1103`) — `MetricsRegistry` pure service +
+  `GET /metrics` Prometheus 0.0.4 text endpoint
+  (`include_in_schema=False`). Hand-rolled — no `prometheus_client`
+  library dep. Counters: `jobs_total{status=...}` wired at
+  ExtractionService terminal-state transitions (PASSED/FAILED/QUARANTINED);
+  `rate_limit_throttled_total` wired in middleware; further callsites
+  (`claude_files_uploaded_total`, etc.) deferred to P5.B.* observability
+  sprint. `ExtractionService.__init__` gained optional `metrics` kwarg
+  (None → no-op pattern, same as `extraction_failure_repo`).
+
+**Test count after Wave E: 255 passing** in ~14s (220 → 255, +35).
+Route count 14 → 15 (+1: `/metrics`). Middleware count 2 → 3
+(CORS → RateLimit → JobContext → app, request-execution order).
+Lint delta 261 → 269 (informational). Verification verdict: GREEN.
+
 ## What's deliberately V1-stubbed
 
 Items where the contract is in place but the deep implementation is gated

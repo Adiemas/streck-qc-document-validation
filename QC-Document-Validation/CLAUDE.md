@@ -56,7 +56,7 @@ make worker                     # python -m app.workers.extraction_worker
 
 ## Status (as of 2026-05-19)
 
-V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D merged to `main`.
+V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D + Wave E merged to `main`.
 
 **What now works end-to-end against fakes:**
 - FastAPI lifespan wires async SQLAlchemy engine + sessionmaker
@@ -86,6 +86,19 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D merged to `mai
   the corresponding repos (P2.E.5); `POST /debug/jobs/{id}/replay`
   re-runs current YAML rules against stored `parsed_response` and
   returns a fresh `ValidationReport` (P2.E.6)
+- Retry-on-transient enforcement: `_is_transient_anthropic_error`
+  classifies `RateLimitError`/`APIConnectionError`/`APITimeoutError`/
+  `APIStatusError(5xx)`; `JobRepo.increment_retry` bumps the counter;
+  overflow transitions to bare-string `FAILED_PERMANENTLY` + audit
+  `EXTRACTION_DLQ` (P2.D.3). `max_job_retries` default 3.
+- Per-user rate-limit middleware (`RateLimitMiddleware`) with in-memory
+  token-bucket; 429 + `Retry-After: 60` past `RATE_LIMIT_PER_MINUTE`
+  (default 60) (P3.D.1). Wired BEFORE `JobContextMiddleware` so
+  request execution order is `CORS → RateLimit → JobContext → app`.
+- Prometheus `/metrics` endpoint backed by `MetricsRegistry` pure
+  service; counters `jobs_total{status=...}`,
+  `rate_limit_throttled_total` wired (P3.D.4). Further callsite wiring
+  deferred to P5.B.* observability sprint.
 - CI: GitHub Actions on Python 3.11 + 3.12 matrix; unit+replay is the
   hard gate, `coverage.xml` uploaded as artifact (P2.H.1); repo-root
   `.gitattributes` enforces LF + binary handling (P2.H.3)
@@ -124,14 +137,11 @@ V1 POC + Phase 2 Sprints 1, 2 + Wave A + Wave B + Wave C + Wave D merged to `mai
   observability — gated on M365 admin
 - P3.B.3: Triage UI for quarantined extractions (frontend)
 - P3.B.4: "Fixture-worthy" promotion flow
-- P3.B.5: Schema-violation rate metrics
+- P3.B.5: Schema-violation rate metrics — now buildable on top of the
+  Wave E `MetricsRegistry`
 - P3.C.4: Frontend "Download report" button
 - P3.C.5: Auditor-friendly report variant (join `extracted_fields` +
   `discrepancies` for richer per-field values)
-- P3.D.1: Rate-limit middleware
 - P3.D.3: Per-job webhook (alt to email)
-- P3.D.4: Prometheus `/metrics` endpoint
-- P2.D.3: Retry-on-transient-error counter (`retry_count` enforcement
-  + DLQ on overflow)
 
-**Test count: 220 passing** in ~19s. See `.planning/ROADMAP.md` for the full list.
+**Test count: 255 passing** in ~14s. See `.planning/ROADMAP.md` for the full list.

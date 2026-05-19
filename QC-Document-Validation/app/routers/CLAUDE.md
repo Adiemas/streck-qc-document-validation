@@ -22,7 +22,7 @@ async def handler(
     return {"id": result.id, ...}
 ```
 
-## Current routes (14 registered)
+## Current routes (15 registered)
 
 | Method | Path | Router | Notes |
 |---|---|---|---|
@@ -34,9 +34,22 @@ async def handler(
 | `POST` | `/api/jobs/{id}/reissue` | `jobs.py` | Bulk-resolve open discrepancies + `REISSUE_REQUESTED` audit event (P2.E.4) |
 | `PATCH` | `/api/field_results/{id}` | `field_results.py` | Reviewer override; resolves Discrepancy via `DiscrepancyRepo.get_by_field_result` (404 if no FAIL row exists for that result_id) |
 | `GET` | `/api/files/{job_id}/{po\|coc}` | `files.py` | Stream source PDF |
+| `GET` | `/metrics` | `metrics.py` | Prometheus 0.0.4 scrape; `include_in_schema=False` (P3.D.4) |
 | `GET` | `/debug/jobs/{id}/trace` | `debug.py` | Full state: run.raw_response + parsed_response + field_results + audit_log (P2.E.5) |
 | `POST` | `/debug/jobs/{id}/replay` | `debug.py` | Re-runs current YAML rules against stored `parsed_response` (P2.E.6) |
 | `GET` | `/openapi.json`, `/docs`, `/redoc` | FastAPI | Auto-generated |
+
+## Middleware (request execution order)
+
+```
+CORSMiddleware → RateLimitMiddleware (P3.D.1) → JobContextMiddleware → app
+```
+
+`RateLimitMiddleware` enforces per-user token-bucket on `POST`/`PATCH`/
+`PUT`/`DELETE`; `GET` always passes. Actor key resolution: `user_var`
+ContextVar (rarely populated at middleware time) → `Authorization`
+header → `X-Forwarded-For` → `request.client.host`. Disable for tests
+via `settings.rate_limit_enabled = False`.
 
 ## Adding a new route
 

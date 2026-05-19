@@ -20,11 +20,12 @@ Compose integrations + repos + other services into a workflow.
 
 | File | What |
 |---|---|
-| `extraction.py` | `ExtractionService.process_job(job_id)` — the per-job pipeline; quarantines `pydantic.ValidationError` from Claude (P3.B.1) |
+| `extraction.py` | `ExtractionService.process_job(job_id)` — the per-job pipeline; quarantines `pydantic.ValidationError` from Claude (P3.B.1); enforces `verification_jobs.retry_count` with DLQ on overflow on transient Anthropic errors (P2.D.3) |
 | `audit.py` | `AuditService.record(...)` — append-only audit log writer |
 | `notifications.py` | `INotificationService` ABC + `StubNotificationService` (V1) + `OutlookGraphNotificationService` (V2) + `build_notification_service(settings)` factory |
 | `report_writer.py` | `ReportWriter.build_report(...)` — PyMuPDF-based PDF generator: summary + per-field detail + annotated PO/COC source pages |
 | `idempotency.py` | `IdempotencyStore` ABC + `InMemoryIdempotencyStore` — keyed by `Idempotency-Key` header + content fingerprint |
+| `metrics.py` | `MetricsRegistry` — pure in-memory counter store: `incr(name, labels=)`, `observe(name, value)`, `to_prometheus_text() -> str`. Hand-rolled Prometheus 0.0.4 — no `prometheus_client` dep. Lifespan stashes one instance on `app.state.metrics`; routed via `get_metrics_registry`. (P3.D.4) |
 
 **Pattern:** Constructor injection of every dependency. Test with fakes
 from `tests/fakes/`, never with mocks of the underlying SDK.
@@ -34,7 +35,9 @@ class ExtractionService:
     def __init__(self, *, anthropic, blob, validator, job_repo,
                  run_repo, field_result_repo, discrepancy_repo,
                  audit, notifications,
-                 extraction_failure_repo=None):  # P3.B.1
+                 extraction_failure_repo=None,  # P3.B.1
+                 metrics=None,                  # P3.D.4 — None → no-op
+                 max_retries=None):             # P2.D.3 — None → settings
         ...
 ```
 
