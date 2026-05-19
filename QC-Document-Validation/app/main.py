@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.middleware.context import JobContextMiddleware, configure_logging
+from app.middleware.rate_limit import InMemoryRateLimitStore, RateLimitMiddleware
 from app.routers import debug, field_results, files, jobs, metrics, uploads, verifications
 
 configure_logging()
@@ -95,6 +96,18 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["*"],
     allow_credentials=True,
+)
+
+# Per-request rate limit (P3.D.1). Starlette dispatches middleware in
+# REVERSE order of registration on the way in — register this BEFORE
+# JobContextMiddleware so JobContextMiddleware ends up outermost and
+# request_id is set before the rate-limit check runs. (Today the
+# limiter doesn't read request_id, but downstream observability for
+# 429s will want it.)
+app.add_middleware(
+    RateLimitMiddleware,
+    store=InMemoryRateLimitStore(),
+    settings=settings,
 )
 
 # Per-request context for structured logging

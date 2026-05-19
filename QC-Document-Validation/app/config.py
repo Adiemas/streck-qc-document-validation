@@ -98,5 +98,13 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: str = "json"
 
+    # ── Rate limiting (P3.D.1) ──────────────────────────────────────────
+    # Per-user, per-minute token bucket applied to write methods
+    # (POST/PATCH/PUT/DELETE). GETs are never throttled. Set
+    # ``rate_limit_enabled=False`` to bypass the middleware entirely —
+    # tests use this to avoid bucket-state leakage between cases.
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = 60
+
 
 settings = Settings()
